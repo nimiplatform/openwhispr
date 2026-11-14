@@ -28,6 +28,14 @@ await build({
   bundle: false,
 });
 await build({
+  entryPoints: [path.join(root, "src-electron/remote-provider.mjs")],
+  outfile: path.join(root, "dist-electron/remote-provider.mjs"),
+  platform: "node",
+  format: "esm",
+  target: "node24",
+  bundle: false,
+});
+await build({
   entryPoints: [path.join(root, "preload.js")],
   outfile: path.join(root, "dist-electron/preload.cjs"),
   platform: "node",

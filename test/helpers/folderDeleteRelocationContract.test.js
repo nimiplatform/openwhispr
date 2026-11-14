@@ -10,7 +10,9 @@ const ipcHandlersSource = fs.readFileSync(
 
 function handlerBody(channel, nextChannel) {
   const match = ipcHandlersSource.match(
-    new RegExp(`ipcMain\\.handle\\("${channel}"([\\s\\S]*?)ipcMain\\.handle\\("${nextChannel}"`)
+    new RegExp(
+      `(?:ipcMain\\.handle|this\\.registerWorkspaceHandler)\\("${channel}"([\\s\\S]*?)(?:ipcMain\\.handle|this\\.registerWorkspaceHandler)\\("${nextChannel}"`
+    )
   );
   assert.ok(match, `${channel} handler is present`);
   return match[1];

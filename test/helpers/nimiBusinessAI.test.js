@@ -133,9 +133,12 @@ test("Host editing, transcription and CLI cannot dispatch model work for managed
     }),
     { code: "BUSINESS_AI_POLICY_UNSUPPORTED" }
   );
-  await assert.rejects(ai.commandHandlers["openwhispr.business.ai-access"]({ payload: {} }), {
-    code: "BUSINESS_AI_POLICY_UNSUPPORTED",
-  });
+  await assert.rejects(
+    ai.commandHandlers["openwhispr.business.ai-access"]({ event, payload: {} }),
+    {
+      code: "BUSINESS_AI_POLICY_UNSUPPORTED",
+    }
+  );
   await assert.rejects(ai.transcribeCliFile({ filePath: "not-read-under-denial.wav" }), {
     code: "BUSINESS_AI_POLICY_UNSUPPORTED",
   });

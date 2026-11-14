@@ -1,10 +1,12 @@
 app_id: ai.nimi.openwhispr
 display_name: OpenWhispr
-version: 1.10.5
+version: 1.10.6
 profile: standalone
 manifest_role: submitted-input
 app_access:
   - runtime.consume
+  - integration.provide
+  - integration.consume
 capability_contract_refs:
   - audio.transcribe
   - text.generate
@@ -57,6 +59,14 @@ metadata:
   icon: src/assets/icon.png
   release_notes: NIMI_RELEASE_NOTES.md
 local_development:
+  mobile:
+    command: pnpm run dev:android
+  web:
+    command: pnpm run dev:web-renderer
+    local:
+      origin: https://127.0.0.1:4493
+      redirect_uri: https://127.0.0.1:4493/
+      client_id: ai.nimi.openwhispr.web.dev
   electron:
     renderer_origin: http://127.0.0.1:5183
     host_source_directory: src-electron

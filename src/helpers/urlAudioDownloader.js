@@ -1347,7 +1347,7 @@ async function downloadViaProxy(url, onProgress, abortSignal, redirectCount = 0)
   const { response, contentLength, request } = settledResponse;
 
   const { title, ext } = deriveTitleAndExt(new URL(url).pathname);
-  const tempPath = path.join(getSafeTempDir(), `ow-url-${Date.now()}.${ext}`);
+  const tempPath = path.join(getSafeTempDir(), `ow-url-${crypto.randomUUID()}.${ext}`);
 
   onProgress?.({ stage: "downloading", percent: 0, title });
 
@@ -1467,7 +1467,7 @@ async function downloadDirect(url, onProgress, abortSignal, redirectCount = 0) {
   }
 
   const { title, ext } = deriveTitleAndExt(headParsed.pathname);
-  const tempPath = path.join(getSafeTempDir(), `ow-url-${Date.now()}.${ext}`);
+  const tempPath = path.join(getSafeTempDir(), `ow-url-${crypto.randomUUID()}.${ext}`);
 
   onProgress?.({ stage: "downloading", percent: 0, title });
 

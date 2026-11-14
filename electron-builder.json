@@ -27,6 +27,8 @@
     "src/helpers/**/*",
     "src/config/**/*",
     "src/constants/**/*",
+    "src/remote/workspace-catalog.json",
+    "src/remote/workspace-contract.mjs",
     "src/locales/**/*",
     "src/hooks/**/*",
     "src/models/**/*",

@@ -1,5 +1,6 @@
 import { invokeNimiBusiness, runNimiRequest } from "./nimiClient";
 import i18n from "../i18n";
+import { isRemoteWorkspace } from "../remote/context";
 
 export async function transcribeNimiRecording<T>(
   audio: Blob,
@@ -17,11 +18,10 @@ export async function transcribeNimiRecording<T>(
       { requestId, mimeType: audio.type.split(";")[0] },
       signal
     );
-    for (let offset = 0; offset < audio.size; offset += 2 * 1024 * 1024) {
+    const chunkBytes = isRemoteWorkspace ? 131072 : 2 * 1024 * 1024;
+    for (let offset = 0; offset < audio.size; offset += chunkBytes) {
       signal.throwIfAborted();
-      const bytes = new Uint8Array(
-        await audio.slice(offset, offset + 2 * 1024 * 1024).arrayBuffer()
-      );
+      const bytes = new Uint8Array(await audio.slice(offset, offset + chunkBytes).arrayBuffer());
       await runNimiRequest(
         "openwhispr.recording.append",
         { requestId, offset, audio: bytes },

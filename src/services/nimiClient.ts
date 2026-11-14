@@ -6,20 +6,47 @@ import {
 import { createNimiRequestRunner } from "./nimiRequest";
 import { usePolicyStore } from "../stores/policyStore";
 import i18n from "../i18n";
+import { isRemoteWorkspace, workspace } from "../remote/context";
+import { workflowOperations } from "../remote/client";
+import type { NimiAppScope } from "@nimiplatform/kit/auth/app";
 
 let client: NimiLocalAppClient | null = null;
 export const NIMI_AI_CONFIG_CHANGED_EVENT = "openwhispr:nimi-ai-config-changed";
 export function notifyNimiAIConfigChanged(): void {
   window.dispatchEvent(new Event(NIMI_AI_CONFIG_CHANGED_EVENT));
 }
-export function getNimiClient(): NimiLocalAppClient {
+function nativeClient(): NimiLocalAppClient {
   client ??= createNimiClient({
     localApp: { standardShell: createNimiLocalAppStandardShellSurface() },
   });
   return client;
 }
+export function getNimiClient(): NimiAppScope["client"] {
+  return isRemoteWorkspace ? workspace().scope.client : nativeClient();
+}
 
-export function invokeNimiBusiness<T>(command: string, input: Record<string, unknown>): Promise<T> {
+export async function invokeNimiBusiness<T>(
+  command: string,
+  input: Record<string, unknown>
+): Promise<T> {
+  if (isRemoteWorkspace) {
+    const operation = workflowOperations[command];
+    if (!operation) return Promise.reject(new Error("This action is managed in the PC App."));
+    const { requestId, ...payload } = input;
+    if (command === "openwhispr.recording.append" || command === "openwhispr.ai.transcribe") {
+      const bytes = new Uint8Array(payload.audio as ArrayBuffer);
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 8192)
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+      delete payload.audio;
+      payload.data = btoa(binary);
+    }
+    return workspace().execute<T>(
+      operation,
+      payload,
+      typeof requestId === "string" ? requestId : undefined
+    );
+  }
   return invoke(command, input) as Promise<T>;
 }
 
@@ -41,8 +68,12 @@ const NEW_AI_WORK_COMMANDS = new Set([
 /** An explicit new task can recover this Host; it never retries a business command. */
 export async function ensureNimiSessionReady(signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
+  if (isRemoteWorkspace) {
+    workspace().signal.throwIfAborted();
+    return;
+  }
   try {
-    const status = await getNimiClient().auth.status();
+    const status = await nativeClient().auth.status();
     signal?.throwIfAborted();
     if (!status.sessionBound) throw Object.assign(new Error(status.reasonCode), status);
   } catch (cause) {
@@ -92,6 +123,7 @@ export async function readNimiAIConfig(signal?: AbortSignal) {
   const accountId = initial.accountId;
   const authGeneration = initial.authGeneration;
   const check = () => {
+    if (isRemoteWorkspace) workspace().signal.throwIfAborted();
     signal?.throwIfAborted();
     const current = usePolicyStore.getState();
     if (current.accountId !== accountId || current.authGeneration !== authGeneration)

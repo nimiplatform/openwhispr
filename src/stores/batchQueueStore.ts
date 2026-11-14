@@ -10,6 +10,9 @@ import { getSettings } from "./settingsStore";
 import { isNimiBusinessAIAllowed } from "./policyRules";
 import { usePolicyStore } from "./policyStore";
 import { describeProviderError } from "../utils/describeProviderError";
+import { workspace, isRemoteWorkspace } from "../remote/context";
+import { downloadAudio, releaseAudioSource } from "../services/audioSource";
+import type { TranscriptionFile } from "../services/fileTranscription";
 
 export type QueueItemStatus = "queued" | "downloading" | "transcribing" | "done" | "error";
 
@@ -18,6 +21,7 @@ export interface QueueItem {
   source: "file" | "url";
   name: string;
   path: string;
+  fileId?: string;
   url?: string;
   sizeBytes: number;
   status: QueueItemStatus;
@@ -29,7 +33,7 @@ export interface QueueItem {
   diarizationWarning?: boolean;
   speakerMatchingWarning?: boolean;
   noteId?: number;
-  tempPath?: string;
+  tempSource?: TranscriptionFile;
 }
 
 export interface TranscribeOptions {
@@ -64,12 +68,15 @@ function updateQueue(updater: (prev: QueueItem[]) => QueueItem[]) {
   useBatchQueueStore.setState((s) => ({ queue: updater(s.queue) }));
 }
 
-export function addFiles(files: Array<{ name: string; path: string; sizeBytes: number }>) {
+export function addFiles(
+  files: Array<{ name: string; path: string; fileId?: string; sizeBytes: number }>
+) {
   const items: QueueItem[] = files.map((f) => ({
     id: crypto.randomUUID(),
     source: "file" as const,
     name: f.name,
     path: f.path,
+    fileId: f.fileId,
     sizeBytes: f.sizeBytes,
     status: "queued" as const,
     progress: 0,
@@ -93,7 +100,19 @@ export function addUrls(urls: string[]) {
   return items;
 }
 
+function releaseItem(item: QueueItem) {
+  if (item.fileId) {
+    try {
+      const captured = workspace();
+      void captured.releaseUpload(item.fileId).catch(() => {});
+    } catch {
+      /* A retired view cannot use its old grant. PC object leases reclaim it. */
+    }
+  }
+}
 export function removeQueueItem(id: string) {
+  const item = useBatchQueueStore.getState().queue.find((item) => item.id === id);
+  if (item) releaseItem(item);
   updateQueue((prev) => prev.filter((item) => item.id !== id));
 }
 
@@ -113,6 +132,7 @@ export function cancelBatch() {
 }
 
 export function clearBatchQueue() {
+  for (const item of useBatchQueueStore.getState().queue) releaseItem(item);
   runId++;
   activeUploadController?.abort(NIMI_USER_CANCEL);
   useBatchQueueStore.setState({ queue: [], isProcessing: false });
@@ -129,6 +149,7 @@ export function processBatchQueue(
   if (useBatchQueueStore.getState().isProcessing) return;
   if (!isNimiBusinessAIAllowed(usePolicyStore.getState())) return;
   const run = ++runId;
+  const view = isRemoteWorkspace ? workspace() : undefined;
   useBatchQueueStore.setState({ isProcessing: true });
 
   const transcription = { ...transcribeOpts.transcription };
@@ -141,8 +162,10 @@ export function processBatchQueue(
   const processItem = async (item: QueueItem) => {
     const requestId = crypto.randomUUID();
     const controller = new AbortController();
-    let filePath = item.path;
-    let tempPath: string | undefined;
+    const retire = () => controller.abort(view?.signal.reason);
+    view?.signal.addEventListener("abort", retire, { once: true });
+    let source: TranscriptionFile = item.fileId ? { fileId: item.fileId } : item.path;
+    let tempSource: TranscriptionFile | undefined;
     let noteName = item.name;
     let sizeBytes = item.sizeBytes;
     let durationSeconds: number | null = null;
@@ -160,7 +183,7 @@ export function processBatchQueue(
         });
 
         try {
-          const res = await window.electronAPI.downloadUrlAudio(item.url, item.id);
+          const res = await downloadAudio(item.url, item.id);
           if (!res.success) {
             const fail = res as { success: false; error: string; code?: string };
             const key =
@@ -170,14 +193,15 @@ export function processBatchQueue(
             updateItem(item.id, { status: "error", error: key || fail.error });
             return;
           }
-          filePath = res.tempPath;
-          tempPath = res.tempPath;
+          source = res.source;
+          tempSource = res.source;
           noteName = res.title || item.name;
           sizeBytes = res.sizeBytes;
           durationSeconds = res.durationSeconds;
           updateItem(item.id, {
-            path: res.tempPath,
-            tempPath: res.tempPath,
+            path: typeof source === "string" ? source : "",
+            ...(typeof source === "string" ? {} : { fileId: source.fileId }),
+            tempSource: source,
             name: noteName,
             sizeBytes: res.sizeBytes,
           });
@@ -199,7 +223,7 @@ export function processBatchQueue(
       activeUploadRequestId = requestId;
       activeUploadController = controller;
       const transcriptionResult = await transcribeFileWithSpeakers(
-        filePath,
+        source,
         transcription,
         diarization,
         durationSeconds,
@@ -278,13 +302,17 @@ export function processBatchQueue(
           transcriptionErrorKey(err) || (err instanceof Error ? err.message : "batchUnknownError"),
       });
     } finally {
+      view?.signal.removeEventListener("abort", retire);
       void invokeNimiBusiness("openwhispr.ai.detach", { requestId }).catch(() => {});
       if (activeUploadRequestId === requestId) activeUploadRequestId = null;
       if (activeUploadController === controller) activeUploadController = null;
       // Nothing else owns the temp file, so delete it even for a stale run.
-      if (tempPath) {
-        window.electronAPI.deleteTempFile(tempPath);
-      }
+      if (tempSource) void releaseAudioSource(tempSource).catch(() => {});
+      if (
+        item.fileId &&
+        useBatchQueueStore.getState().queue.find((row) => row.id === item.id)?.status === "done"
+      )
+        releaseItem(item);
     }
   };
 

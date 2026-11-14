@@ -4,6 +4,7 @@ import type { NoteItem } from "../types/electron";
 export interface FileTranscriptionConfig {
   language: string;
 }
+export type TranscriptionFile = string | { fileId: string };
 export interface DiarizationSettings {
   enabled: boolean;
   numSpeakers: number | null;
@@ -26,7 +27,7 @@ export interface FileTranscriptionResult {
 }
 
 export async function transcribeFile(
-  filePath: string,
+  filePath: TranscriptionFile,
   config: FileTranscriptionConfig,
   diarize: boolean,
   options: {
@@ -41,7 +42,7 @@ export async function transcribeFile(
     "openwhispr.ai.transcribe-file",
     {
       requestId: options.requestId ?? crypto.randomUUID(),
-      filePath,
+      ...(typeof filePath === "string" ? { filePath } : { fileId: filePath.fileId }),
       language: config.language,
       timestamps: diarize || Boolean(options.timestamps),
       diarization: diarize,
@@ -53,7 +54,7 @@ export async function transcribeFile(
 }
 
 export async function transcribeFileWithSpeakers(
-  filePath: string,
+  filePath: TranscriptionFile,
   config: FileTranscriptionConfig,
   diarization: DiarizationSettings,
   _durationSeconds?: number | null,

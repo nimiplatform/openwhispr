@@ -131,6 +131,9 @@ IPC.prototype.setupHandlers.call(
   new Proxy(
     {
       databaseManager: database,
+      workspaceHandlers: new Map(),
+      registerWorkspaceHandler: IPC.prototype.registerWorkspaceHandler,
+      remoteMeetingNotes: new Set(),
       activeMeetingSpeakerConfig: null,
       audioTapManager: { isSupported: () => false, stop: async () => {} },
       linuxPortalAudioManager: { stop: async () => {} },
@@ -224,6 +227,7 @@ let resolvePending;
 const submissions = [],
   jobs = new Map();
 const prompts = [];
+const cancellationCalls = [];
 let mode = "normal";
 let encoderCalls = 0;
 const jobSnapshot = (scenarioType, fields) => ({
@@ -337,6 +341,7 @@ ai.bindServices({
       },
       get: async (id) => ({ job: jobs.get(id) }),
       cancel: async (id) => {
+        cancellationCalls.push(id);
         const job = jobs.get(id);
         Object.assign(job, { status: "canceled", stopOutcome: "confirmed" });
         return { job };
@@ -515,6 +520,7 @@ for (const outcome of ["completed", "failed"]) {
 }
 
 test("failed cancellation persistence remains an error and cannot claim a canceled terminal", async () => {
+  const beforeCancel = cancellationCalls.length;
   const id = "meeting-cancel-save-failure";
   const target = database.saveNote(id, "", "meeting").note;
   const save = database.saveMeetingNoteResult;
@@ -541,6 +547,10 @@ test("failed cancellation persistence remains an error and cannot claim a cancel
     }
     assert.deepEqual(database.getNote(target.id).source_media, checkpoint.source_media);
     assert.equal(database.getNote(target.id).transcript, checkpoint.transcript);
+    assert.ok(
+      cancellationCalls.length > beforeCancel,
+      "disk failure must not prevent the original Runtime Job cancellation request"
+    );
   } finally {
     database.saveMeetingNoteResult = save;
     mode = "normal";

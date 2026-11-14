@@ -4,7 +4,12 @@ import type { NimiAIConfigSnapshot } from "@nimiplatform/sdk/ai";
 import { ModelConfigAIConfigSurface } from "@nimiplatform/kit/features/model-config";
 import { openDesktopIntent } from "@nimiplatform/kit/shell/renderer/bridge";
 import { createNimiDesktopOpenRequestId } from "@nimiplatform/kit/core/desktop-open";
-import { getNimiClient, notifyNimiAIConfigChanged } from "../../services/nimiClient";
+import {
+  getNimiClient,
+  ensureNimiSessionReady,
+  notifyNimiAIConfigChanged,
+} from "../../services/nimiClient";
+import { isRemoteWorkspace, workspaceSDKInput } from "../../remote/context";
 
 export default function NimiAISettings({
   initialCapability = "audio.transcribe",
@@ -20,18 +25,17 @@ export default function NimiAISettings({
     setLoading(true);
     setError(null);
     try {
-      const status = await getNimiClient().auth.status();
-      setSessionUnavailable(!status.sessionBound);
-      if (!status.sessionBound) {
-        setSnapshot(null);
-        setError(status.reasonCode);
-        return;
-      }
+      await ensureNimiSessionReady();
+      setSessionUnavailable(false);
       setSnapshot(await getNimiClient().aiConfig.get());
     } catch (cause) {
       const reason =
         cause && typeof cause === "object" && "reasonCode" in cause ? cause.reasonCode : undefined;
       if (
+        (cause &&
+          typeof cause === "object" &&
+          "code" in cause &&
+          cause.code === "NIMI_SESSION_UNAVAILABLE") ||
         reason === "runtime-unauthenticated" ||
         (cause instanceof Error && cause.message === "runtime-unauthenticated")
       ) {
@@ -48,6 +52,10 @@ export default function NimiAISettings({
   }, []);
   const openNimi = async () => {
     setError(null);
+    if (isRemoteWorkspace) {
+      setError("Restore this workspace's connection using the Nimi account control above.");
+      return;
+    }
     try {
       const result = await openDesktopIntent({
         requestId: createNimiDesktopOpenRequestId(),
@@ -78,6 +86,13 @@ export default function NimiAISettings({
     );
   return (
     <section className="flex min-h-0 flex-col" aria-label={t("nimi.modelsTitle")}>
+      {isRemoteWorkspace && (
+        <p className="mb-3 text-sm">
+          These model settings belong to this OpenWhispr App on your PC. Changing text generation
+          affects both the assistant and text cleanup; requests already running keep their original
+          configuration.
+        </p>
+      )}
       <ModelConfigAIConfigSurface
         context={{ owner: "app-ai-config", appId: "ai.nimi.openwhispr" }}
         capabilityContracts={[
@@ -90,14 +105,14 @@ export default function NimiAISettings({
         capabilities={snapshot?.config ? snapshot.config.capabilities : snapshot ? null : undefined}
         revision={snapshot?.revision}
         effectiveSelections={snapshot?.effectiveSelections}
-        listOptions={(query) => getNimiClient().aiConfig.listOptions(query)}
+        listOptions={(query) => getNimiClient().aiConfig.listOptions(workspaceSDKInput(query))}
         loading={loading && !snapshot}
         loadError={error}
         onRetry={() => {
           void refresh();
         }}
         onOverwrite={async (input) => {
-          const result = await getNimiClient().aiConfig.overwrite(input);
+          const result = await getNimiClient().aiConfig.overwrite(workspaceSDKInput(input));
           if (result.outcome === "committed") {
             notifyNimiAIConfigChanged();
             await refresh();

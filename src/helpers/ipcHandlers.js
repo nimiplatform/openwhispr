@@ -154,6 +154,8 @@ const {
 
 class IPCHandlers {
   constructor(managers) {
+    this.workspaceHandlers = new Map();
+    this.remoteMeetingNotes = new Set();
     this.environmentManager = managers.environmentManager;
     this.databaseManager = managers.databaseManager;
     this.clipboardManager = managers.clipboardManager;
@@ -223,6 +225,84 @@ class IPCHandlers {
     this.setupHandlers();
     // Lives for the app's lifetime; IPCHandlers has no teardown path.
     tokenStore.subscribe((state) => this._handleAuthTokenChange(state));
+  }
+
+  registerWorkspaceHandler(channel, handler) {
+    const operation = require("./workspaceCommands").channels[channel];
+    if (!operation || this.workspaceHandlers.has(operation))
+      throw new Error("Invalid workspace operation registration");
+    this.workspaceHandlers.set(operation, handler);
+    ipcMain.handle(channel, (_event, ...args) => handler(...args));
+  }
+
+  invokeWorkspace(operation, args) {
+    const handler = this.workspaceHandlers.get(operation);
+    if (!handler) throw new Error("This operation is unavailable in the remote workspace");
+    return handler(...args);
+  }
+
+  saveRecordingAudio(id, audioBuffer, metadata) {
+    const transcription = this.databaseManager.getTranscriptionById(id);
+    const timestamp = transcription?.timestamp || null;
+    const result = this.audioStorageManager.saveAudio(id, Buffer.from(audioBuffer), timestamp);
+    if (result.success) {
+      this.databaseManager.updateTranscriptionAudio(id, {
+        hasAudio: 1,
+        audioDurationMs: metadata?.durationMs || null,
+        provider: metadata?.provider || null,
+        model: metadata?.model || null,
+      });
+      const updated = this.databaseManager.getTranscriptionById(id);
+      if (updated) broadcastToWindows("transcription-updated", updated);
+    }
+    return result;
+  }
+
+  getWorkspaceIdentity() {
+    const state = tokenStore.getState();
+    const scope = accountScopeBinding.resolveActiveAccountScope({
+      ...state,
+      binding: accountScopeBinding.read(),
+    });
+    const accountId = this.databaseManager.activeAccountId;
+    if (
+      (state.token && (!scope || scope.accountId !== accountId)) ||
+      (!state.token && accountId != null)
+    )
+      throw new Error("Finish verifying the OpenWhispr business account on the PC.");
+    return { accountId: accountId ?? null, authGeneration: state.generation };
+  }
+
+  async getWorkspaceContext() {
+    const identity = this.getWorkspaceIdentity();
+    const policy = await this.readWorkspacePolicy();
+    const current = this.getWorkspaceIdentity();
+    if (
+      current.accountId !== identity.accountId ||
+      current.authGeneration !== identity.authGeneration
+    )
+      throw new Error("The PC business account changed. Reconnect to its current workspace.");
+    const retention = {
+      ...this._retentionSettings,
+      ready:
+        this._retentionSettingsSynced &&
+        (identity.accountId == null || this._retentionSettings.localHistoryPolicyResolved),
+    };
+    return { ...identity, policy, retention, version: appVersion, platform: process.platform };
+  }
+
+  assertRemoteHistoryWrite(audio = false) {
+    const account = this.getWorkspaceIdentity();
+    if (
+      !this._retentionSettingsSynced ||
+      (account.accountId != null && !this._retentionSettings.localHistoryPolicyResolved)
+    )
+      throw new Error("Wait for the PC App to load its history and privacy settings.");
+    if (
+      !this._retentionSettings.dataRetentionEnabled ||
+      (audio && this._retentionSettings.audioRetentionDays === 0)
+    )
+      throw new Error("This history retention is disabled in the PC App.");
   }
 
   createFolderWithEffects(name, spaceId) {
@@ -1015,7 +1095,7 @@ class IPCHandlers {
       return this.windowManager.resizeDictationErrorWindowToContent(surfaceHeight);
     });
 
-    ipcMain.handle("db-save-transcription", async (event, text, rawText, options) => {
+    this.registerWorkspaceHandler("db-save-transcription", async (text, rawText, options) => {
       const result = this.databaseManager.saveTranscription(text, rawText, options);
       if (result?.success && result?.transcription) {
         setImmediate(() => {
@@ -1025,11 +1105,11 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("db-get-transcriptions", async (event, limit = 50, options = {}) => {
+    this.registerWorkspaceHandler("db-get-transcriptions", async (limit = 50, options = {}) => {
       return this.databaseManager.getTranscriptions(limit, options);
     });
 
-    ipcMain.handle("analytics-record-event", async (_event, input) => {
+    this.registerWorkspaceHandler("analytics-record-event", async (input) => {
       // The renderer only warns when this write fails, then saves the
       // transcription as completed anyway -- leaving a row the backfill is
       // the only thing that will ever reconcile.
@@ -1044,7 +1124,7 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("analytics-get-summary", async () => {
+    this.registerWorkspaceHandler("analytics-get-summary", async () => {
       await this._ensureAnalyticsHistoryBackfilled();
       return this.databaseManager.getAnalyticsSummary();
     });
@@ -1111,7 +1191,7 @@ class IPCHandlers {
       }
     );
 
-    ipcMain.handle("db-clear-transcriptions", async (event) => {
+    this.registerWorkspaceHandler("db-clear-transcriptions", async () => {
       this.audioStorageManager.deleteAllAudio();
       const result = this.databaseManager.clearTranscriptions();
       if (result?.success) {
@@ -1125,27 +1205,14 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("db-delete-transcription", async (event, id) => {
+    this.registerWorkspaceHandler("db-delete-transcription", async (id) => {
       return this.deleteTranscriptionInternal(id);
     });
 
     // Audio storage handlers
-    ipcMain.handle("save-transcription-audio", async (event, id, audioBuffer, metadata) => {
-      const transcription = this.databaseManager.getTranscriptionById(id);
-      const timestamp = transcription?.timestamp || null;
-      const result = this.audioStorageManager.saveAudio(id, Buffer.from(audioBuffer), timestamp);
-      if (result.success) {
-        this.databaseManager.updateTranscriptionAudio(id, {
-          hasAudio: 1,
-          audioDurationMs: metadata?.durationMs || null,
-          provider: metadata?.provider || null,
-          model: metadata?.model || null,
-        });
-        const updated = this.databaseManager.getTranscriptionById(id);
-        if (updated) broadcastToWindows("transcription-updated", updated);
-      }
-      return result;
-    });
+    ipcMain.handle("save-transcription-audio", (_event, id, audioBuffer, metadata) =>
+      this.saveRecordingAudio(id, audioBuffer, metadata)
+    );
 
     ipcMain.handle("merge-audio-segments", async (_event, segments) => {
       try {
@@ -1215,6 +1282,10 @@ class IPCHandlers {
         onSettingsChanged: (settings) => {
           this._retentionSettings = settings;
           this._retentionSettingsSynced = true;
+          broadcastToWindows("workspace-retention-changed", {
+            ...settings,
+            ready: !this.databaseManager.activeAccountId || settings.localHistoryPolicyResolved,
+          });
           this._runRetentionCleanup();
           // First point at which the local-history switch is known to be real.
           // After the sweep, so expired transcripts are gone before they can be
@@ -1243,7 +1314,7 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("get-transcription-by-id", async (event, id) => {
+    this.registerWorkspaceHandler("get-transcription-by-id", async (id) => {
       return this.databaseManager.getTranscriptionById(id);
     });
 
@@ -1321,18 +1392,18 @@ class IPCHandlers {
       debugLogger.debug("[AutoLearn] Setting changed", { enabled: this._autoLearnEnabled });
     });
 
-    ipcMain.handle("db-get-dictionary", async () => {
+    this.registerWorkspaceHandler("db-get-dictionary", async () => {
       return this.databaseManager.getDictionary();
     });
 
-    ipcMain.handle("db-set-dictionary", async (event, words) => {
+    this.registerWorkspaceHandler("db-set-dictionary", async (words) => {
       if (!Array.isArray(words)) {
         throw new Error("words must be an array");
       }
       return this.databaseManager.setDictionary(words);
     });
 
-    ipcMain.handle("db-apply-dictionary-changes", async (_event, changes) => {
+    this.registerWorkspaceHandler("db-apply-dictionary-changes", async (changes) => {
       const { add, remove } = changes ?? {};
       if (add !== undefined && !Array.isArray(add)) {
         throw new Error("add must be an array");
@@ -1379,11 +1450,11 @@ class IPCHandlers {
       return { success: true };
     });
 
-    ipcMain.handle("db-get-snippets", async () => {
+    this.registerWorkspaceHandler("db-get-snippets", async () => {
       return this.databaseManager.getSnippets();
     });
 
-    ipcMain.handle("db-set-snippets", async (_event, snippets) => {
+    this.registerWorkspaceHandler("db-set-snippets", async (snippets) => {
       if (!Array.isArray(snippets)) {
         throw new Error("snippets must be an array");
       }
@@ -1458,9 +1529,9 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle(
+    this.registerWorkspaceHandler(
       "db-save-note",
-      async (event, title, content, noteType, sourceFile, audioDuration, folderId, spaceId) => {
+      async (title, content, noteType, sourceFile, audioDuration, folderId, spaceId) => {
         const result = this.databaseManager.saveNote(
           title,
           content,
@@ -1479,23 +1550,23 @@ class IPCHandlers {
       }
     );
 
-    ipcMain.handle("db-get-note", async (event, id) => {
+    this.registerWorkspaceHandler("db-get-note", async (id) => {
       return this.databaseManager.getNote(id);
     });
 
-    ipcMain.handle("db-get-notes", async (event, noteType, limit, folderId, spaceId) => {
+    this.registerWorkspaceHandler("db-get-notes", async (noteType, limit, folderId, spaceId) => {
       return this.databaseManager.getNotes(noteType, limit, folderId, spaceId);
     });
 
-    ipcMain.handle("db-get-space-notes", async (event, spaceId, limit) => {
+    this.registerWorkspaceHandler("db-get-space-notes", async (spaceId, limit) => {
       return this.databaseManager.getNotesForSpace(spaceId, limit);
     });
 
-    ipcMain.handle("db-update-note", async (event, id, updates) => {
+    this.registerWorkspaceHandler("db-update-note", async (id, updates) => {
       // A delayed renderer save must not remove a newer finite Job's already
       // committed words while this main-process recording still owns the note.
       if (
-        id === meetingNoteId &&
+        (id === meetingNoteId || this.remoteMeetingNotes?.has(id)) &&
         typeof updates.transcript === "string" &&
         updates.transcript.startsWith("[")
       ) {
@@ -1530,11 +1601,11 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("db-delete-note", async (event, id) => {
+    this.registerWorkspaceHandler("db-delete-note", async (id) => {
       return this.deleteNoteInternal(id);
     });
 
-    ipcMain.handle("db-search-notes", async (event, query, limit, spaceId, folderId) => {
+    this.registerWorkspaceHandler("db-search-notes", async (query, limit, spaceId, folderId) => {
       return this.databaseManager.searchNotes(query, limit, spaceId, folderId);
     });
 
@@ -1550,15 +1621,15 @@ class IPCHandlers {
       return note;
     });
 
-    ipcMain.handle("db-get-folders", async (event, spaceId) => {
+    this.registerWorkspaceHandler("db-get-folders", async (spaceId) => {
       return this.databaseManager.getFolders(spaceId);
     });
 
-    ipcMain.handle("db-create-folder", (_event, name, spaceId) =>
+    this.registerWorkspaceHandler("db-create-folder", (name, spaceId) =>
       this.createFolderWithEffects(name, spaceId)
     );
 
-    ipcMain.handle("db-delete-folder", async (event, id) => {
+    this.registerWorkspaceHandler("db-delete-folder", async (id) => {
       const folderName = this._noteFilesEnabled ? this._getFolderName(id) : null;
       const result = this.databaseManager.deleteFolder(id);
       if (result?.success) {
@@ -1576,7 +1647,7 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("db-rename-folder", async (event, id, name) => {
+    this.registerWorkspaceHandler("db-rename-folder", async (id, name) => {
       const oldName = this._noteFilesEnabled ? this._getFolderName(id) : null;
       const result = this.databaseManager.renameFolder(id, name);
       if (result?.success && result?.folder) {
@@ -1591,7 +1662,7 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("db-move-folder-to-space", async (event, id, spaceId) => {
+    this.registerWorkspaceHandler("db-move-folder-to-space", async (id, spaceId) => {
       const result = this.databaseManager.moveFolderToSpace(id, spaceId);
       if (result?.success) {
         // Qdrant payloads carry space_id — the triggers journaled the moved notes.
@@ -1603,11 +1674,11 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("db-get-folder-note-counts", async () => {
+    this.registerWorkspaceHandler("db-get-folder-note-counts", async () => {
       return this.databaseManager.getFolderNoteCounts();
     });
 
-    ipcMain.handle("db-get-spaces", async () => {
+    this.registerWorkspaceHandler("db-get-spaces", async () => {
       return this.databaseManager.getSpaces();
     });
 
@@ -1736,25 +1807,28 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("db-get-actions", async () => {
+    this.registerWorkspaceHandler("db-get-actions", async () => {
       return this.databaseManager.getActions();
     });
 
-    ipcMain.handle("db-get-action", async (event, id) => {
+    this.registerWorkspaceHandler("db-get-action", async (id) => {
       return this.databaseManager.getAction(id);
     });
 
-    ipcMain.handle("db-create-action", async (event, name, description, prompt, icon, fields) => {
-      const result = this.databaseManager.createAction(name, description, prompt, icon, fields);
-      if (result?.success && result?.action) {
-        setImmediate(() => {
-          broadcastToWindows("action-created", result.action);
-        });
+    this.registerWorkspaceHandler(
+      "db-create-action",
+      async (name, description, prompt, icon, fields) => {
+        const result = this.databaseManager.createAction(name, description, prompt, icon, fields);
+        if (result?.success && result?.action) {
+          setImmediate(() => {
+            broadcastToWindows("action-created", result.action);
+          });
+        }
+        return result;
       }
-      return result;
-    });
+    );
 
-    ipcMain.handle("db-update-action", async (event, id, updates) => {
+    this.registerWorkspaceHandler("db-update-action", async (id, updates) => {
       const result = this.databaseManager.updateAction(id, updates);
       if (result?.success && result?.action) {
         setImmediate(() => {
@@ -1764,7 +1838,7 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("db-delete-action", async (event, id) => {
+    this.registerWorkspaceHandler("db-delete-action", async (id) => {
       const result = this.databaseManager.deleteAction(id);
       if (result?.success) {
         setImmediate(() => {
@@ -1775,47 +1849,47 @@ class IPCHandlers {
     });
 
     // Agent conversation handlers
-    ipcMain.handle(
+    this.registerWorkspaceHandler(
       "db-create-agent-conversation",
-      async (event, title, noteId, spaceId, folderId) => {
+      async (title, noteId, spaceId, folderId) => {
         return this.databaseManager.createAgentConversation(title, noteId, spaceId, folderId);
       }
     );
 
-    ipcMain.handle("db-get-conversations-for-note", async (event, noteId, limit) => {
+    this.registerWorkspaceHandler("db-get-conversations-for-note", async (noteId, limit) => {
       return this.databaseManager.getConversationsForNote(noteId, limit);
     });
 
-    ipcMain.handle(
+    this.registerWorkspaceHandler(
       "db-get-conversations-for-container",
-      async (event, spaceId, folderId, limit) => {
+      async (spaceId, folderId, limit) => {
         return this.databaseManager.getConversationsForContainer(spaceId, folderId, limit);
       }
     );
 
-    ipcMain.handle("db-get-agent-conversations", async (event, limit) => {
+    this.registerWorkspaceHandler("db-get-agent-conversations", async (limit) => {
       return this.databaseManager.getAgentConversations(limit);
     });
 
-    ipcMain.handle("db-get-agent-conversation", async (event, id) => {
+    this.registerWorkspaceHandler("db-get-agent-conversation", async (id) => {
       return this.databaseManager.getAgentConversation(id);
     });
 
-    ipcMain.handle("db-delete-agent-conversation", async (event, id) => {
+    this.registerWorkspaceHandler("db-delete-agent-conversation", async (id) => {
       const result = this.databaseManager.deleteAgentConversation(id);
       this.getSemanticSearch?.()?.notifyConversationChanges();
       return result;
     });
 
-    ipcMain.handle("db-update-agent-conversation-title", async (event, id, title) => {
+    this.registerWorkspaceHandler("db-update-agent-conversation-title", async (id, title) => {
       const result = this.databaseManager.updateAgentConversationTitle(id, title);
       this.getSemanticSearch?.()?.notifyConversationChanges();
       return result;
     });
 
-    ipcMain.handle(
+    this.registerWorkspaceHandler(
       "db-add-agent-message",
-      async (event, conversationId, role, content, metadata) => {
+      async (conversationId, role, content, metadata) => {
         const result = this.databaseManager.addAgentMessage(
           conversationId,
           role,
@@ -1827,13 +1901,13 @@ class IPCHandlers {
       }
     );
 
-    ipcMain.handle("db-get-agent-messages", async (event, conversationId) => {
+    this.registerWorkspaceHandler("db-get-agent-messages", async (conversationId) => {
       return this.databaseManager.getAgentMessages(conversationId);
     });
 
-    ipcMain.handle(
+    this.registerWorkspaceHandler(
       "db-get-agent-conversations-with-preview",
-      async (event, limit, offset, includeArchived) => {
+      async (limit, offset, includeArchived) => {
         return this.databaseManager.getAgentConversationsWithPreview(
           limit,
           offset,
@@ -1842,15 +1916,15 @@ class IPCHandlers {
       }
     );
 
-    ipcMain.handle("db-search-agent-conversations", async (event, query, limit) => {
+    this.registerWorkspaceHandler("db-search-agent-conversations", async (query, limit) => {
       return this.databaseManager.searchAgentConversations(query, limit);
     });
 
-    ipcMain.handle("db-archive-agent-conversation", async (event, id) => {
+    this.registerWorkspaceHandler("db-archive-agent-conversation", async (id) => {
       return this.databaseManager.archiveAgentConversation(id);
     });
 
-    ipcMain.handle("db-unarchive-agent-conversation", async (event, id) => {
+    this.registerWorkspaceHandler("db-unarchive-agent-conversation", async (id) => {
       return this.databaseManager.unarchiveAgentConversation(id);
     });
 
@@ -2090,35 +2164,24 @@ class IPCHandlers {
       return result;
     });
 
-    ipcMain.handle("export-note", async (event, noteId, format) => {
+    ipcMain.handle("export-note", async (_event, noteId, format) => {
       try {
-        const note = this.databaseManager.getNote(noteId);
-        if (!note) return { success: false, error: "Note not found" };
-
+        const exported = await require("./workspaceExports").noteExport(this, noteId, format);
         const { dialog } = require("electron");
-        const fs = require("fs");
-        const exportFormat =
-          format === "txt"
-            ? { name: "Text", extension: "txt" }
-            : { name: "Markdown", extension: "md" };
-        const safeName = (note.title || "Untitled").replace(/[/\\?%*:|"<>]/g, "-");
-
+        const extension = exported.name.split(".").at(-1);
         const result = await dialog.showSaveDialog({
-          defaultPath: `${safeName}.${exportFormat.extension}`,
-          filters: [{ name: exportFormat.name, extensions: [exportFormat.extension] }],
+          defaultPath: exported.name,
+          filters: [
+            {
+              name: { txt: "Text", md: "Markdown", srt: "SubRip Subtitles", json: "JSON" }[
+                extension
+              ],
+              extensions: [extension],
+            },
+          ],
         });
-
         if (result.canceled || !result.filePath) return { success: false };
-
-        let exportContent;
-        if (format === "txt") {
-          const { markdownToPlainText } = await import("./markdownToPlainText.ts");
-          exportContent = markdownToPlainText(note.content || "");
-        } else {
-          exportContent = note.enhanced_content || note.content;
-        }
-
-        fs.writeFileSync(result.filePath, exportContent, "utf-8");
+        fs.writeFileSync(result.filePath, exported.text, "utf8");
         return { success: true };
       } catch (error) {
         debugLogger.error("Error exporting note", { error: error.message }, "notes");
@@ -2126,61 +2189,29 @@ class IPCHandlers {
       }
     });
 
-    ipcMain.handle("export-transcript", async (event, noteId, format, source) => {
+    ipcMain.handle("export-transcript", async (_event, noteId, format, source) => {
       try {
-        const note = this.databaseManager.getNote(noteId);
-        if (!note) return { success: false, error: "Note not found" };
-
-        const segments = JSON.parse(note.transcript || "[]");
-        if (!segments.length) return { success: false, error: "No transcript available" };
-
-        const speakerMappings = this._buildSpeakerMappings(noteId);
-        if (!["txt", "srt", "md", "json"].includes(format))
-          throw new Error("Invalid transcript export format");
-        if (source !== undefined && format !== "srt")
-          throw new Error("Source selection is only valid for subtitle export");
-        // Validate media clocks before opening a native picker. A mixed note
-        // has no implicit concatenated audio timeline.
-        const transcriptFormatter = require("./transcriptFormatter");
-        const exportContent =
-          format === "txt"
-            ? transcriptFormatter.formatTxt(note, segments, speakerMappings)
-            : format === "srt"
-              ? transcriptFormatter.formatSrt(segments, speakerMappings, note, source)
-              : format === "md"
-                ? transcriptFormatter.formatMd(note, segments, speakerMappings)
-                : transcriptFormatter.formatJson(note, segments, speakerMappings);
-
+        const exported = await require("./workspaceExports").transcriptExport(
+          this,
+          noteId,
+          format,
+          source
+        );
         const { dialog } = require("electron");
-        const fs = require("fs");
-        const exportFormats = {
-          txt: { name: "Text", extension: "txt" },
-          srt: { name: "SubRip Subtitles", extension: "srt" },
-          json: { name: "JSON", extension: "json" },
-          md: { name: "Markdown", extension: "md" },
-        };
-        const exportFormat = exportFormats[format] || exportFormats.txt;
-        let safeName = (note.title || "Untitled").replace(/[/\\?%*:|"<>]/g, "-");
-        if (source) {
-          const selected = require("../utils/transcriptMedia.mjs").selectTranscriptSource(
-            segments,
-            note.source_media,
-            source
-          ).source;
-          safeName +=
-            selected.kind === "original"
-              ? "-original"
-              : `-recording-${selected.recordingNumber}-${selected.source}`;
-        }
-
+        const extension = exported.name.split(".").at(-1);
         const result = await dialog.showSaveDialog({
-          defaultPath: `${safeName}.${exportFormat.extension}`,
-          filters: [{ name: exportFormat.name, extensions: [exportFormat.extension] }],
+          defaultPath: exported.name,
+          filters: [
+            {
+              name: { txt: "Text", md: "Markdown", srt: "SubRip Subtitles", json: "JSON" }[
+                extension
+              ],
+              extensions: [extension],
+            },
+          ],
         });
-
         if (result.canceled || !result.filePath) return { success: false };
-
-        fs.writeFileSync(result.filePath, exportContent, "utf-8");
+        fs.writeFileSync(result.filePath, exported.text, "utf8");
         return { success: true };
       } catch (error) {
         debugLogger.error("Error exporting transcript", { error: error.message }, "notes");
@@ -3613,7 +3644,7 @@ class IPCHandlers {
       broadcast: (snapshot) => broadcastToWindows("workspace-policy-changed", snapshot),
       logger: debugLogger,
     });
-    require("./nimiBusinessAI").configure(async () => {
+    this.readWorkspacePolicy = async () => {
       const state = tokenStore.getState();
       const accountId = this.databaseManager.activeAccountId;
       if (!state.token)
@@ -3629,7 +3660,8 @@ class IPCHandlers {
         authHeaders: { Authorization: `Bearer ${state.token}` },
       });
       return this.databaseManager.activeAccountId === accountId ? policy : null;
-    });
+    };
+    require("./nimiBusinessAI").configure(() => this.readWorkspacePolicy());
     if (this.connectorManager) {
       registerConnectorIpc({
         ipcMain,
@@ -4016,7 +4048,7 @@ class IPCHandlers {
       }
     });
     const startMeetingTranscription = async (event, options = {}) => {
-      if (meetingTranscriptionStartInProgress || meetingNimi)
+      if (meetingTranscriptionStartInProgress || meetingNimi || this.remoteMeetingNotes?.size)
         return { success: false, error: "Operation in progress" };
       meetingTranscriptionStartInProgress = true;
       const recordingSessionId = options.sessionId;
@@ -4345,36 +4377,16 @@ class IPCHandlers {
       sendMeetingAudio(buffer, source);
     });
 
-    const commitMeetingCapture = async (current, segments, sessionId, status) => {
-      current.assertCurrent();
-      const appRoot = require("./appData").getAppDataDirectory();
-      const retained =
-        current.retainedMedia ?? (await current.work.retain(path.join(appRoot, "imports")));
-      current.retainedMedia = retained;
-      let committed = false;
-      try {
-        current.assertCurrent();
-        if (retained.tracks.length) {
-          const tracks = retained.tracks.map((track) => ({
-            ...track,
-            path: path.relative(appRoot, track.path).split(path.sep).join("/"),
-          }));
-          const saved = this.databaseManager.saveMeetingNoteResult(meetingNoteId, segments, {
-            sessionId,
-            ...status,
-            originalPath: tracks[0].path,
-            audioPath: tracks[0].path,
-            tracks,
-          });
-          committed = true;
-          current.mediaCommitted = true;
-          notifyMeetingNote(saved.note);
-        }
-      } finally {
-        if (!committed && !current.mediaCommitted)
-          require("node:fs").rmSync(retained.directory, { recursive: true, force: true });
-      }
-    };
+    const commitMeetingCapture = (current, segments, sessionId, status) =>
+      require("./meetingCapturePersistence").commitMeetingCapture(
+        this,
+        current,
+        meetingNoteId,
+        segments,
+        sessionId,
+        status,
+        notifyMeetingNote
+      );
 
     const commitMeetingCancellation = (current, sessionId) => {
       current.cancelCommit ??= commitMeetingCapture(current, meetingSegments, sessionId, {
@@ -4517,21 +4529,25 @@ class IPCHandlers {
       current.cancelRequested = true;
       const stopped = meetingTranscriptionLifecycle.stopSession(expectedSessionId);
       try {
-        await current.captureSaved;
-        await commitMeetingCancellation(current, expectedSessionId);
-        const cancellation = await current.cancel();
+        const cancellation = await require("./cancelRecordingInference").cancelRecordingInference({
+          preserve: async () => {
+            await current.captureSaved;
+            await commitMeetingCancellation(current, expectedSessionId);
+          },
+          cancel: () => current.cancel(),
+        });
         await current.close();
         await stopped;
-        if (cancellation.jobs.some((job) => job.stopOutcome === "unconfirmed"))
-          throw Object.assign(
-            new Error("Cancellation was requested, but the model has not confirmed it stopped."),
-            { code: "NIMI_AUDIO_CANCEL_UNCONFIRMED" }
-          );
         return { success: true, reason: "cancel-requested", jobs: cancellation.jobs };
       } catch (error) {
         await current.close();
         await stopped;
-        return { success: false, error: error.message, ...ipcErrorFields(error) };
+        return {
+          success: false,
+          error: error.message,
+          ...ipcErrorFields(error),
+          jobs: error.details?.jobs || [],
+        };
       }
     });
 

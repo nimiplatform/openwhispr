@@ -13,9 +13,17 @@ async function transcribeNimiFile(
 ) {
   const sourcePath = ownedRecording ? scope.originalPath : resolveAllowedAudioPath(input.filePath);
   if (!sourcePath) throw new Error("Choose an audio file before transcribing it");
+  if (
+    input.originalName !== undefined &&
+    (typeof input.originalName !== "string" ||
+      !input.originalName ||
+      input.originalName.length > 1024 ||
+      /[\\/\x00-\x1f]/.test(input.originalName))
+  )
+    throw new Error("Invalid original audio filename");
   if (!ownedRecording) {
     scope.directory = fs.mkdtempSync(path.join(getSafeTempDir(), "ow-nimi-upload-"));
-    scope.originalName = path.basename(sourcePath);
+    scope.originalName = input.originalName ?? path.basename(sourcePath);
     scope.originalPath = path.join(scope.directory, `source${path.extname(sourcePath)}`);
     await fs.promises.copyFile(sourcePath, scope.originalPath);
   }
@@ -52,7 +60,8 @@ async function transcribeNimiFile(
       assertCurrent(scope);
       if (
         result.transcript.diarization &&
-        Math.abs(result.transcript.diarization.durationSeconds - durationSeconds) > 1 / info.sampleRate
+        Math.abs(result.transcript.diarization.durationSeconds - durationSeconds) >
+          1 / info.sampleRate
       )
         throw new Error("The returned speaker clock differs from the original audio window");
       if (

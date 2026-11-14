@@ -8,6 +8,8 @@ import {
   prepareNimiAIWork,
   runNimiRequest,
 } from "./nimiClient";
+import { isRemoteWorkspace, workspace } from "../remote/context";
+import { createWorkspaceTextAI } from "../remote/sdk-inputs";
 import type { ReasoningConfig } from "./BaseReasoningService";
 
 export type ToolMetadata = Record<string, unknown> | Array<Record<string, unknown>>;
@@ -34,7 +36,10 @@ class ReasoningService {
     agentName: string | null = null,
     config: ReasoningConfig = {}
   ): Promise<string> {
+    const lifetime = isRemoteWorkspace ? workspace().signal : undefined;
     const controller = new AbortController();
+    const endView = () => controller.abort(lifetime?.reason);
+    lifetime?.addEventListener("abort", endView, { once: true });
     this.activeRequestControllers.add(controller);
     const abort = () => controller.abort();
     config.signal?.addEventListener("abort", abort, { once: true });
@@ -67,6 +72,7 @@ class ReasoningService {
       );
       return result.text;
     } finally {
+      lifetime?.removeEventListener("abort", endView);
       config.signal?.removeEventListener("abort", abort);
       this.activeRequestControllers.delete(controller);
     }
@@ -77,7 +83,10 @@ class ReasoningService {
     config: ReasoningConfig & { systemPrompt: string },
     tools?: Record<string, Tool>
   ): AsyncGenerator<AgentStreamChunk> {
+    const lifetime = isRemoteWorkspace ? workspace().signal : undefined;
     const controller = new AbortController();
+    const endView = () => controller.abort(lifetime?.reason);
+    lifetime?.addEventListener("abort", endView, { once: true });
     this.streamAbortController = controller;
     const abort = () => controller.abort();
     config.signal?.addEventListener("abort", abort, { once: true });
@@ -85,7 +94,7 @@ class ReasoningService {
       config.signal?.throwIfAborted();
       await prepareNimiAIWork(controller.signal);
       const binding = createNimiLocalAppVercelLanguageModel({
-        ai: getNimiClient().ai,
+        ai: isRemoteWorkspace ? createWorkspaceTextAI(workspace()) : getNimiClient().ai,
         executionMode: "stream",
       });
       const model = wrapLanguageModel({
@@ -149,6 +158,7 @@ class ReasoningService {
       yield { type: "done", finishReason: await result.finishReason };
     } finally {
       controller.abort();
+      lifetime?.removeEventListener("abort", endView);
       config.signal?.removeEventListener("abort", abort);
       if (this.streamAbortController === controller) this.streamAbortController = null;
     }

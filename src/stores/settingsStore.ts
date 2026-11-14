@@ -873,7 +873,6 @@ function migrateRetiredCloudModels() {
   }
 }
 
-
 export interface SettingsState
   extends
     TranscriptionSettings,
@@ -3242,6 +3241,22 @@ export async function initializeSettings(): Promise<void> {
   hasInitialized = true;
 
   if (!isBrowser) return;
+
+  // A remote document has its own namespaced UI preferences. PC secrets,
+  // global shortcuts and native notification ownership never hydrate here.
+  if (
+    typeof document !== "undefined" &&
+    document.documentElement?.hasAttribute?.("data-openwhispr-workspace")
+  ) {
+    const [customDictionary, snippets] = await Promise.all([
+      window.electronAPI.getDictionary(),
+      window.electronAPI.getSnippets(),
+    ]);
+    useSettingsStore.setState({ customDictionary, snippets });
+    localStorage.setItem("customDictionary", JSON.stringify(customDictionary));
+    localStorage.setItem("snippets", JSON.stringify(snippets));
+    return;
+  }
 
   const state = useSettingsStore.getState();
 

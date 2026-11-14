@@ -1,0 +1,274 @@
+[
+  {
+    "operation": "history.save",
+    "channel": "db-save-transcription",
+    "parameters": ["text", "rawText", "options"],
+    "method": "saveTranscription"
+  },
+  {
+    "operation": "history.list",
+    "channel": "db-get-transcriptions",
+    "parameters": ["limit", "options"],
+    "method": "getTranscriptions"
+  },
+  {
+    "operation": "history.delete",
+    "channel": "db-delete-transcription",
+    "parameters": ["id"],
+    "method": "deleteTranscription"
+  },
+  {
+    "operation": "history.get",
+    "channel": "get-transcription-by-id",
+    "parameters": ["id"],
+    "method": "getTranscriptionById"
+  },
+  {
+    "operation": "dictionary.list",
+    "channel": "db-get-dictionary",
+    "parameters": [],
+    "method": "getDictionary"
+  },
+  {
+    "operation": "dictionary.replace",
+    "channel": "db-set-dictionary",
+    "parameters": ["words"],
+    "method": "setDictionary"
+  },
+  {
+    "operation": "dictionary.edit",
+    "channel": "db-apply-dictionary-changes",
+    "parameters": ["changes"],
+    "method": "applyDictionaryChanges"
+  },
+  {
+    "operation": "snippets.list",
+    "channel": "db-get-snippets",
+    "parameters": [],
+    "method": "getSnippets"
+  },
+  {
+    "operation": "snippets.replace",
+    "channel": "db-set-snippets",
+    "parameters": ["snippets"],
+    "method": "setSnippets"
+  },
+  {
+    "operation": "notes.create",
+    "channel": "db-save-note",
+    "parameters": [
+      "title",
+      "content",
+      "noteType",
+      "sourceFile",
+      "audioDuration",
+      "folderId",
+      "spaceId"
+    ],
+    "method": "saveNote"
+  },
+  {
+    "operation": "notes.get",
+    "channel": "db-get-note",
+    "parameters": ["id"],
+    "method": "getNote"
+  },
+  {
+    "operation": "notes.list",
+    "channel": "db-get-notes",
+    "parameters": ["noteType", "limit", "folderId", "spaceId"],
+    "method": "getNotes"
+  },
+  {
+    "operation": "notes.in-space",
+    "channel": "db-get-space-notes",
+    "parameters": ["spaceId", "limit"],
+    "method": "getSpaceNotes"
+  },
+  {
+    "operation": "notes.update",
+    "channel": "db-update-note",
+    "parameters": ["id", "updates"],
+    "method": "updateNote"
+  },
+  {
+    "operation": "notes.delete",
+    "channel": "db-delete-note",
+    "parameters": ["id"],
+    "method": "deleteNote"
+  },
+  {
+    "operation": "notes.find",
+    "channel": "db-search-notes",
+    "parameters": ["query", "limit", "spaceId", "folderId"],
+    "method": "searchNotes"
+  },
+  {
+    "operation": "folders.list",
+    "channel": "db-get-folders",
+    "parameters": ["spaceId"],
+    "method": "getFolders"
+  },
+  {
+    "operation": "folders.create",
+    "channel": "db-create-folder",
+    "parameters": ["name", "spaceId"],
+    "method": "createFolder"
+  },
+  {
+    "operation": "folders.delete",
+    "channel": "db-delete-folder",
+    "parameters": ["id"],
+    "method": "deleteFolder"
+  },
+  {
+    "operation": "folders.rename",
+    "channel": "db-rename-folder",
+    "parameters": ["id", "name"],
+    "method": "renameFolder"
+  },
+  {
+    "operation": "folders.move",
+    "channel": "db-move-folder-to-space",
+    "parameters": ["id", "spaceId"],
+    "method": "moveFolderToSpace"
+  },
+  {
+    "operation": "folders.counts",
+    "channel": "db-get-folder-note-counts",
+    "parameters": [],
+    "method": "getFolderNoteCounts"
+  },
+  {
+    "operation": "spaces.list",
+    "channel": "db-get-spaces",
+    "parameters": [],
+    "method": "getSpaces"
+  },
+  {
+    "operation": "actions.list",
+    "channel": "db-get-actions",
+    "parameters": [],
+    "method": "getActions"
+  },
+  {
+    "operation": "actions.get",
+    "channel": "db-get-action",
+    "parameters": ["id"],
+    "method": "getAction"
+  },
+  {
+    "operation": "actions.create",
+    "channel": "db-create-action",
+    "parameters": ["name", "description", "prompt", "icon", "fields"],
+    "method": "createAction"
+  },
+  {
+    "operation": "actions.update",
+    "channel": "db-update-action",
+    "parameters": ["id", "updates"],
+    "method": "updateAction"
+  },
+  {
+    "operation": "actions.delete",
+    "channel": "db-delete-action",
+    "parameters": ["id"],
+    "method": "deleteAction"
+  },
+  {
+    "operation": "conversations.create",
+    "channel": "db-create-agent-conversation",
+    "parameters": ["title", "noteId", "spaceId", "folderId"],
+    "method": "createAgentConversation"
+  },
+  {
+    "operation": "conversations.for-note",
+    "channel": "db-get-conversations-for-note",
+    "parameters": ["noteId", "limit"],
+    "method": "getConversationsForNote"
+  },
+  {
+    "operation": "conversations.for-container",
+    "channel": "db-get-conversations-for-container",
+    "parameters": ["spaceId", "folderId", "limit"],
+    "method": "getConversationsForContainer"
+  },
+  {
+    "operation": "conversations.list",
+    "channel": "db-get-agent-conversations",
+    "parameters": ["limit"],
+    "method": "getAgentConversations"
+  },
+  {
+    "operation": "conversations.get",
+    "channel": "db-get-agent-conversation",
+    "parameters": ["id"],
+    "method": "getAgentConversation"
+  },
+  {
+    "operation": "conversations.delete",
+    "channel": "db-delete-agent-conversation",
+    "parameters": ["id"],
+    "method": "deleteAgentConversation"
+  },
+  {
+    "operation": "conversations.rename",
+    "channel": "db-update-agent-conversation-title",
+    "parameters": ["id", "title"],
+    "method": "updateAgentConversationTitle"
+  },
+  {
+    "operation": "conversations.append",
+    "channel": "db-add-agent-message",
+    "parameters": ["conversationId", "role", "content", "metadata"],
+    "method": "addAgentMessage"
+  },
+  {
+    "operation": "conversations.messages",
+    "channel": "db-get-agent-messages",
+    "parameters": ["conversationId"],
+    "method": "getAgentMessages"
+  },
+  {
+    "operation": "conversations.previews",
+    "channel": "db-get-agent-conversations-with-preview",
+    "parameters": ["limit", "offset", "includeArchived"],
+    "method": "getAgentConversationsWithPreview"
+  },
+  {
+    "operation": "conversations.find",
+    "channel": "db-search-agent-conversations",
+    "parameters": ["query", "limit"],
+    "method": "searchAgentConversations"
+  },
+  {
+    "operation": "conversations.archive",
+    "channel": "db-archive-agent-conversation",
+    "parameters": ["id"],
+    "method": "archiveAgentConversation"
+  },
+  {
+    "operation": "conversations.unarchive",
+    "channel": "db-unarchive-agent-conversation",
+    "parameters": ["id"],
+    "method": "unarchiveAgentConversation"
+  },
+  {
+    "channel": "analytics-record-event",
+    "operation": "analytics.record",
+    "method": "recordAnalyticsEvent",
+    "parameters": ["input"]
+  },
+  {
+    "channel": "analytics-get-summary",
+    "operation": "analytics.summary",
+    "method": "getAnalyticsSummary",
+    "parameters": []
+  },
+  {
+    "channel": "db-clear-transcriptions",
+    "operation": "history.clear",
+    "method": "clearTranscriptions",
+    "parameters": []
+  }
+]

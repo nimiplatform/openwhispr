@@ -58,6 +58,9 @@ Module._load = function loadWithMocks(request, parent, isMain) {
   if (parent?.filename === handlersModulePath && request === "./appData") {
     return { getAppDataDirectory: () => os.tmpdir() };
   }
+  if (parent?.filename === handlersModulePath && request === "./workspaceExports") {
+    return originalLoad.call(this, request, parent, isMain);
+  }
   if (
     parent?.filename === handlersModulePath &&
     (request.startsWith("./") || request.startsWith("../"))

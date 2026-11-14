@@ -9,6 +9,7 @@ let nimiExitController;
 module.exports.configureNimiExitController = function configureNimiExitController(controller) {
   nimiExitController = controller;
 };
+module.exports.getRemoteWorkspaceOwner = () => ipcHandlers;
 
 module.exports.resetNimiSessionWindows = function resetNimiSessionWindows() {
   if (!windowManager) return;

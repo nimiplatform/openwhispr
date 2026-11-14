@@ -104,7 +104,7 @@ function requestScope(input, requireAI = true) {
   const requestId = input.payload.requestId;
   if (typeof requestId !== "string" || !/^[\w-]{1,128}$/.test(requestId))
     throw new Error("Invalid AI request identity");
-  const key = `${input.event.sender.id}:${requestId}`;
+  const key = `${input.requester.id}:${requestId}`;
   return workScope(key, requireAI);
 }
 
@@ -342,7 +342,7 @@ async function editText(scope, text, systemPrompt, options = {}) {
 }
 
 async function commitUploadNote(input) {
-  const scope = requests.get(String(input.event.sender.id) + ":" + input.payload.requestId);
+  const scope = requests.get(String(input.requester.id) + ":" + input.payload.requestId);
   if (!scope?.fileReady || !scope.fileResult?.text || !uploadOwner)
     throw new Error("Upload work is no longer available");
   assertCurrent(scope);
@@ -413,7 +413,7 @@ async function commitUploadNote(input) {
   }
 }
 
-const commandHandlers = {
+const workspaceCommands = {
   "openwhispr.business.ai-access": async (input) => {
     if (Object.keys(input.payload || {}).length)
       throw new Error("Business AI access takes no selectors");
@@ -423,7 +423,7 @@ const commandHandlers = {
   "openwhispr.history.retry": async (input) => {
     const scope = requestScope(input);
     const destroyed = () => scope.controller.abort();
-    input.event.sender.once("destroyed", destroyed);
+    const unsubscribe = input.requester.onClose(destroyed);
     try {
       if (
         [...requests.values()].some(
@@ -438,7 +438,7 @@ const commandHandlers = {
         editText,
       });
     } finally {
-      input.event.sender.removeListener("destroyed", destroyed);
+      unsubscribe();
       requests.delete(scope.key);
       cleanupFileWork(scope);
     }
@@ -502,7 +502,7 @@ const commandHandlers = {
     }
   },
   "openwhispr.recording.append": async (input) => {
-    const scope = requests.get(`${input.event.sender.id}:${input.payload.requestId}`);
+    const scope = requests.get(`${input.requester.id}:${input.payload.requestId}`);
     if (!scope?.recording || scope.processing || scope.appending)
       throw new Error("Recording upload is unavailable");
     assertCurrent(scope);
@@ -521,7 +521,7 @@ const commandHandlers = {
     }
   },
   "openwhispr.recording.transcribe": async (input) => {
-    const scope = requests.get(`${input.event.sender.id}:${input.payload.requestId}`);
+    const scope = requests.get(`${input.requester.id}:${input.payload.requestId}`);
     if (!scope?.recording || scope.processing || scope.appending || !scope.bytes)
       throw new Error("Recording upload is unavailable");
     assertCurrent(scope);
@@ -583,8 +583,8 @@ const commandHandlers = {
         transcribe,
         assertCurrent,
         onProgress: (progress) => {
-          if (!input.event.sender.isDestroyed())
-            input.event.sender.send("upload-transcription-progress", {
+          if (!input.requester.isClosed())
+            input.requester.publish("upload-transcription-progress", {
               ...progress,
               requestId: input.payload.requestId,
             });
@@ -669,7 +669,7 @@ const commandHandlers = {
     }
   },
   "openwhispr.ai.cancel": async (input) => {
-    const scope = requests.get(input.event.sender.id + ":" + input.payload.requestId);
+    const scope = requests.get(input.requester.id + ":" + input.payload.requestId);
     if (!scope) return { requested: false, jobs: [] };
     const result = await requestAudioCancel(scope);
     if (scope.recording) retireRecording(scope);
@@ -680,7 +680,7 @@ const commandHandlers = {
     return result;
   },
   "openwhispr.ai.detach": (input) => {
-    const scope = requests.get(input.event.sender.id + ":" + input.payload.requestId);
+    const scope = requests.get(input.requester.id + ":" + input.payload.requestId);
     if (!scope) return { detached: false };
     scope.controller.abort();
     if (scope.recording) retireRecording(scope);
@@ -692,7 +692,89 @@ const commandHandlers = {
   },
 };
 
+// Native IPC is one concrete caller of the App-owned workflow. A remote
+// workspace supplies its verified consumer/session identity and lifecycle,
+// never an Electron event or a generic protected SDK method.
+function nativeCommandInput(input) {
+  const sender = input.event.sender;
+  return {
+    payload: input.payload,
+    requester: {
+      id: `native:${sender.id}`,
+      onClose(callback) {
+        sender.once("destroyed", callback);
+        return () => sender.removeListener("destroyed", callback);
+      },
+      isClosed: () => sender.isDestroyed(),
+      publish: (name, payload) => sender.send(name, payload),
+    },
+  };
+}
+const commandHandlers = Object.fromEntries(
+  Object.entries(workspaceCommands).map(([name, handler]) => [
+    name,
+    (input) => handler(nativeCommandInput(input)),
+  ])
+);
+
+function openMeetingWorkForRequester(input, callbacks) {
+  const scope = requestScope(input);
+  const { NimiSpeakerTracking } = require("./nimiSpeakerTracking");
+  scope.speakerTracking = new NimiSpeakerTracking({
+    namespace: input.payload.requestId,
+    extract: (bytes, options) => extractSpeaker(scope, bytes, options),
+    signal: scope.controller.signal,
+    assertCurrent: () => assertCurrent(scope),
+    getMaxSpeakers: callbacks.getMaxSpeakers,
+  });
+  const { NimiMeetingAudio } = require("./nimiMeetingAudio");
+  let work;
+  try {
+    work = new NimiMeetingAudio({
+      root: path.join(getAppDataDirectory(), "meeting-work"),
+      signal: scope.controller.signal,
+      assertCurrent: () => assertCurrent(scope),
+      transcribe: (audio) =>
+        transcribe(scope, {
+          audio,
+          mimeType: "audio/wav",
+          language: input.payload.language || "",
+          prompt: input.payload.prompt || "",
+          timestamps: true,
+          diarization: callbacks.getDiarization?.() ?? input.payload.diarization === true,
+        }),
+      onResult: callbacks.onResult,
+      onError: callbacks.onError,
+    });
+  } catch (error) {
+    requests.delete(scope.key);
+    scope.controller.abort();
+    throw error;
+  }
+  let closing;
+  const close = () => {
+    if (closing) return closing;
+    scope.controller.signal.removeEventListener("abort", onAbort);
+    scope.controller.abort();
+    requests.delete(scope.key);
+    closing = work.close();
+    return closing;
+  };
+  const onAbort = () => {
+    void close();
+    callbacks.onAbort?.();
+  };
+  scope.controller.signal.addEventListener("abort", onAbort, { once: true });
+  return {
+    work,
+    assertCurrent: () => assertCurrent(scope),
+    close,
+    cancel: () => requestAudioCancel(scope),
+  };
+}
+
 module.exports = {
+  workspaceCommands,
   async transcribeCliFile(input, signal) {
     if (Object.keys(input).some((key) => !["filePath", "language"].includes(key)))
       throw new Error("Select models in Nimi; CLI transcription accepts file and language only");
@@ -740,60 +822,9 @@ module.exports = {
   bindServices,
   invalidate,
   openMeetingWork(input, callbacks) {
-    const scope = requestScope(input);
-    const { NimiSpeakerTracking } = require("./nimiSpeakerTracking");
-    scope.speakerTracking = new NimiSpeakerTracking({
-      namespace: input.payload.requestId,
-      extract: (bytes, options) => extractSpeaker(scope, bytes, options),
-      signal: scope.controller.signal,
-      assertCurrent: () => assertCurrent(scope),
-      getMaxSpeakers: callbacks.getMaxSpeakers,
-    });
-    const { NimiMeetingAudio } = require("./nimiMeetingAudio");
-    let work;
-    try {
-      work = new NimiMeetingAudio({
-        root: path.join(getAppDataDirectory(), "meeting-work"),
-        signal: scope.controller.signal,
-        assertCurrent: () => assertCurrent(scope),
-        transcribe: (audio) =>
-          transcribe(scope, {
-            audio,
-            mimeType: "audio/wav",
-            language: input.payload.language || "",
-            prompt: input.payload.prompt || "",
-            timestamps: true,
-            diarization: callbacks.getDiarization?.() ?? input.payload.diarization === true,
-          }),
-        onResult: callbacks.onResult,
-        onError: callbacks.onError,
-      });
-    } catch (error) {
-      requests.delete(scope.key);
-      scope.controller.abort();
-      throw error;
-    }
-    let closing;
-    const close = () => {
-      if (closing) return closing;
-      scope.controller.signal.removeEventListener("abort", onAbort);
-      scope.controller.abort();
-      requests.delete(scope.key);
-      closing = work.close();
-      return closing;
-    };
-    const onAbort = () => {
-      void close();
-      callbacks.onAbort?.();
-    };
-    scope.controller.signal.addEventListener("abort", onAbort, { once: true });
-    return {
-      work,
-      assertCurrent: () => assertCurrent(scope),
-      close,
-      cancel: () => requestAudioCancel(scope),
-    };
+    return openMeetingWorkForRequester(nativeCommandInput(input), callbacks);
   },
+  openMeetingWorkForRequester,
   commandHandlers,
   configureUploadOwner(owner) {
     uploadOwner = owner;

@@ -80,6 +80,8 @@ import {
 import { shouldRunTranslateStep } from "../helpers/translationChain";
 import { getAgentName } from "../utils/agentName";
 import HistoryView from "./HistoryView";
+import { isRemoteWorkspace } from "../remote/context";
+import { ForegroundRecorder } from "../remote/ForegroundRecorder";
 import BackgroundActionToastListener from "./notes/BackgroundActionToastListener";
 
 import SpaceSyncToastListener from "./notes/SpaceSyncToastListener";
@@ -110,9 +112,15 @@ const CommandSearch = React.lazy(() => import("./CommandSearch"));
 interface ControlPanelProps {
   /** Open the settings modal at this section on mount (e.g. after onboarding). */
   initialSettingsSection?: string;
+  initialView?: ControlPanelView;
+  onNavigationChange?(view: ControlPanelView, noteId: number | null): void;
 }
 
-export default function ControlPanel({ initialSettingsSection }: ControlPanelProps = {}) {
+export default function ControlPanel({
+  initialSettingsSection,
+  initialView = "home",
+  onNavigationChange,
+}: ControlPanelProps = {}) {
   const { t } = useTranslation();
   useEffect(subscribeMeetingNotificationFolders, []);
   const history = useTranscriptions();
@@ -141,13 +149,20 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
   } | null>(null);
   const [showSearch, setShowSearch] = useState(false);
   const showDiscarded = useShowDiscarded();
-  const [activeView, setActiveView] = useState<ControlPanelView>("home");
+  const [activeView, setActiveView] = useState<ControlPanelView>(initialView);
+  useEffect(() => {
+    if (!isRemoteWorkspace) return;
+    const showUpload = () => setActiveView("upload");
+    window.addEventListener("openwhispr:show-audio-upload", showUpload);
+    return () => window.removeEventListener("openwhispr:show-audio-upload", showUpload);
+  }, []);
   const [integrationsSection, setIntegrationsSection] = useState<IntegrationsSection>(
     DEFAULT_INTEGRATIONS_SECTION
   );
   const navItems = useControlPanelNavItems();
   const {
     collapsed: sidebarCollapsed,
+    compact: compactNavigation,
     peek: sidebarPeek,
     toggle: toggleSidebar,
     showPeek: showSidebarPeek,
@@ -157,6 +172,9 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
   const isMeetingMode = useIsMeetingMode();
   const isNarrowWindow = useIsNarrowWindow();
   const activeNoteId = useActiveNoteId();
+  useEffect(() => {
+    onNavigationChange?.(activeView, activeNoteId);
+  }, [activeView, activeNoteId, onNavigationChange]);
   const isSidePanelLayout =
     isMeetingMode || (isNarrowWindow && activeView === "personal-notes" && activeNoteId != null);
   const recordingNoteId = useMeetingRecordingStore((s) => s.recordingNoteId);
@@ -800,10 +818,21 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
       <div className="flex flex-1 overflow-hidden relative">
         <div
           className="shrink-0 transition-[width] duration-300 ease-out"
-          style={{ width: sidebarCollapsed || isSidePanelLayout ? 0 : SIDEBAR_WIDTH_PX }}
+          style={{
+            width:
+              sidebarCollapsed || isSidePanelLayout || compactNavigation ? 0 : SIDEBAR_WIDTH_PX,
+          }}
         />
+        {compactNavigation && !sidebarCollapsed && !isSidePanelLayout && (
+          <button
+            type="button"
+            aria-label={t("sidebar.collapse")}
+            onClick={toggleSidebar}
+            className="absolute inset-0 z-20 bg-black/20"
+          />
+        )}
         <div
-          className={`absolute inset-y-0 start-0 z-30 transition-transform duration-300 ease-out ${
+          className={`absolute inset-y-0 start-0 z-30 transition-transform duration-300 ease-out ${compactNavigation ? "[&_button]:min-h-11 " : ""}${
             !isSidePanelLayout && (!sidebarCollapsed || sidebarPeek)
               ? "translate-x-0"
               : "ltr:-translate-x-full rtl:translate-x-full"
@@ -817,8 +846,12 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
         >
           <ControlPanelSidebar
             activeView={activeView}
-            onViewChange={setActiveView}
+            onViewChange={(view) => {
+              setActiveView(view);
+              if (compactNavigation && !sidebarCollapsed) toggleSidebar();
+            }}
             onOpenSettings={() => {
+              if (compactNavigation && !sidebarCollapsed) toggleSidebar();
               setSettingsSection(undefined);
               setShowSettings(true);
             }}
@@ -837,7 +870,9 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
             upsell="hide"
           />
         </div>
-        <main className="flex-1 flex flex-col overflow-hidden p-2">
+        <main
+          className={cn("flex-1 flex flex-col overflow-hidden p-2", isRemoteWorkspace && "min-w-0")}
+        >
           <div className="flex min-h-0 flex-1 flex-col overflow-clip rounded-(--radius-shell) border border-border bg-background dark:border-white/10">
             <ControlPanelTopBar
               title={navItems.find((item) => item.id === activeView)?.label ?? ""}
@@ -916,7 +951,8 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
 
               {activeView === "home" && (
                 <>
-                  {micPermissionStatus !== "granted" && (
+                  {isRemoteWorkspace && <ForegroundRecorder />}
+                  {!isRemoteWorkspace && micPermissionStatus !== "granted" && (
                     <div
                       role="status"
                       className="mb-4 flex items-center justify-between gap-4 rounded-xl border border-border p-4"
@@ -1016,7 +1052,17 @@ export default function ControlPanel({ initialSettingsSection }: ControlPanelPro
                   />
                 </Suspense>
               )}
-              {activeView === "integrations" && (
+              {activeView === "integrations" && isRemoteWorkspace && (
+                <section className="mx-auto max-w-2xl p-6">
+                  <h2 className="text-lg font-semibold">PC integrations</h2>
+                  <p className="mt-2 text-muted-foreground">
+                    Manage connected calendars, meeting detection and other desktop integrations in
+                    OpenWhispr on your PC. This workspace provides your original notes, assistant,
+                    audio imports and microphone recording.
+                  </p>
+                </section>
+              )}
+              {activeView === "integrations" && !isRemoteWorkspace && (
                 <Suspense fallback={null}>
                   <IntegrationsView
                     isPaid={usage?.hasPaidAccessOptimistic ?? false}

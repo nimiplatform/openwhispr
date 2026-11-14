@@ -33,13 +33,13 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       {
         name: "write-runtime-env",
-        writeBundle() {
+        writeBundle(output) {
           const runtimeEnv = {
             VITE_OPENWHISPR_API_URL: env.VITE_OPENWHISPR_API_URL || "",
             VITE_AUTH_URL: env.VITE_AUTH_URL || "",
           };
           fs.writeFileSync(
-            path.resolve(__dirname, "dist", "runtime-env.json"),
+            path.resolve(output.dir || path.resolve(__dirname, "dist"), "runtime-env.json"),
             JSON.stringify(runtimeEnv)
           );
         },

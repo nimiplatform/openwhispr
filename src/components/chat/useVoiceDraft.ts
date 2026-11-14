@@ -3,11 +3,9 @@ import { useAuth } from "../../hooks/useAuth";
 import { useSettings } from "../../hooks/useSettings";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { getBaseLanguageCode } from "../../utils/languageSupport";
-import {
-  transcribeFile,
-  type FileTranscriptionConfig,
-} from "../../services/fileTranscription";
+import { transcribeFile, type FileTranscriptionConfig } from "../../services/fileTranscription";
 import { analyserRms } from "../../utils/audioLevel";
+import { isRemoteWorkspace, workspace } from "../../remote/context";
 
 export type VoiceDraftStatus = "idle" | "recording" | "transcribing";
 
@@ -53,7 +51,9 @@ export function useVoiceDraft({ onTranscript, onError }: UseVoiceDraftOptions) {
   const chunksRef = useRef<Blob[]>([]);
   const discardRef = useRef(false);
 
-  const buildConfig = (): FileTranscriptionConfig => ({ language: getBaseLanguageCode(preferredLanguage) || "" });
+  const buildConfig = (): FileTranscriptionConfig => ({
+    language: getBaseLanguageCode(preferredLanguage) || "",
+  });
   const streamingOnlyProvider = false;
 
   // Latest-value refs so the recorder's onstop (bound at start time) uses
@@ -99,11 +99,21 @@ export function useVoiceDraft({ onTranscript, onError }: UseVoiceDraftOptions) {
 
     setStatus("transcribing");
     let tempPath: string | null = null;
+    let fileId: string | undefined;
+    let remote: ReturnType<typeof workspace> | undefined;
     try {
-      const buffer = await blob.arrayBuffer();
-      const saved = await window.electronAPI.saveTempAudio(buffer);
-      tempPath = saved.path;
-      const result = await transcribeFile(tempPath, buildConfigRef.current(), false);
+      if (isRemoteWorkspace) {
+        remote = workspace();
+        fileId = (await remote.upload(blob, "voice-draft.webm")).id;
+      } else {
+        const saved = await window.electronAPI.saveTempAudio(await blob.arrayBuffer());
+        tempPath = saved.path;
+      }
+      const result = await transcribeFile(
+        fileId ? { fileId } : tempPath!,
+        buildConfigRef.current(),
+        false
+      );
       const text = result.text?.trim();
       if (!result.success || !text) {
         onErrorRef.current(result.error || "");
@@ -114,6 +124,7 @@ export function useVoiceDraft({ onTranscript, onError }: UseVoiceDraftOptions) {
       onErrorRef.current(error instanceof Error ? error.message : String(error));
     } finally {
       if (tempPath) void window.electronAPI.deleteTempAudio(tempPath);
+      if (fileId && remote) void remote.releaseUpload(fileId).catch(() => undefined);
       setStatus("idle");
     }
   }, [teardownCapture]);

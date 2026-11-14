@@ -87,6 +87,10 @@ import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore"
 import { isManagedTranscriptionActive } from "../../services/managedTranscription";
 import { UploadCompleteWarnings, UploadModelSettingsButton } from "./UploadAudioFeedback";
 import { isSupportedUploadFile, uploadFileUrlPattern } from "../../utils/uploadAudioFormats";
+import { isRemoteWorkspace, workspace } from "../../remote/context";
+import { chooseAudioFiles, stageAudioFiles } from "../../remote/files";
+import { downloadAudio, releaseAudioSource } from "../../services/audioSource";
+import type { TranscriptionFile } from "../../services/fileTranscription";
 
 type UploadState = "idle" | "selected" | "downloading" | "transcribing" | "complete" | "error";
 
@@ -149,11 +153,20 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   const [file, setFile] = useState<{
     name: string;
     path: string;
+    fileId?: string;
     size: string;
     sizeBytes: number;
     fromUrl?: boolean;
     durationSeconds?: number | null;
   } | null>(null);
+  useEffect(() => {
+    if (!file?.fileId) return;
+    const captured = workspace(),
+      fileId = file.fileId;
+    return () => {
+      void captured.releaseUpload(fileId).catch(() => undefined);
+    };
+  }, [file?.fileId]);
   const [result, setResult] = useState<string | null>(null);
   const [partialWarning, setPartialWarning] = useState<{ failed: number; total: number } | null>(
     null
@@ -182,11 +195,11 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     percent: number;
     title?: string;
   } | null>(null);
-  const [downloadedTempPath, setDownloadedTempPath] = useState<string | null>(null);
-  const downloadedTempPathRef = useRef(downloadedTempPath);
+  const [downloadedSource, setDownloadedSource] = useState<TranscriptionFile | null>(null);
+  const downloadedSourceRef = useRef(downloadedSource);
   useEffect(() => {
-    downloadedTempPathRef.current = downloadedTempPath;
-  }, [downloadedTempPath]);
+    downloadedSourceRef.current = downloadedSource;
+  }, [downloadedSource]);
   const [urlExpanded, setUrlExpanded] = useState(false);
   const [skippedNotice, setSkippedNotice] = useState<string | null>(null);
   const singleDownloadIdRef = useRef<string | null>(null);
@@ -312,8 +325,8 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       if (urlDownloadActiveRef.current) {
         window.electronAPI.cancelUrlDownload();
       }
-      if (downloadedTempPathRef.current) {
-        window.electronAPI.deleteTempFile(downloadedTempPathRef.current);
+      if (downloadedSourceRef.current) {
+        void releaseAudioSource(downloadedSourceRef.current).catch(() => {});
       }
     };
   }, []);
@@ -396,6 +409,19 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   };
 
   const handleBrowse = async () => {
+    if (isRemoteWorkspace) {
+      try {
+        const files = await chooseAudioFiles();
+        if (files.length === 1 && !batch.isProcessing && !batch.hasQueue) {
+          setFile({ ...files[0], size: formatFileSize(files[0].sizeBytes) });
+          setState("selected");
+          setError(null);
+        } else if (files.length) batch.addFiles(files);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+      return;
+    }
     const res = await window.electronAPI.selectAudioFile({ multiple: true });
     if (res.canceled) return;
 
@@ -422,11 +448,29 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     batch.addFiles(items);
   };
 
-  const handleDrop = (e: React.DragEvent) => {
+  const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
     const files = e.dataTransfer.files;
     if (!files || files.length === 0) return;
+    if (isRemoteWorkspace) {
+      try {
+        const staged = await stageAudioFiles(Array.from(files));
+        if (!mountedRef.current) {
+          const captured = workspace();
+          await Promise.allSettled(staged.map((file) => captured.releaseUpload(file.fileId)));
+          return;
+        }
+        if (staged.length === 1 && !batch.isProcessing && !batch.hasQueue) {
+          setFile({ ...staged[0], size: formatFileSize(staged[0].sizeBytes) });
+          setState("selected");
+          setError(null);
+        } else batch.addFiles(staged);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+      return;
+    }
 
     const validFiles: Array<{ name: string; path: string; sizeBytes: number }> = [];
     const skippedNames: string[] = [];
@@ -465,12 +509,16 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   };
 
   const reset = () => {
+    if (file?.fileId)
+      void workspace()
+        .releaseUpload(file.fileId)
+        .catch(() => undefined);
     if (progressRef.current) clearInterval(progressRef.current);
     if (progressCleanupRef.current) progressCleanupRef.current();
     progressCleanupRef.current = null;
-    if (downloadedTempPath) {
-      window.electronAPI.deleteTempFile(downloadedTempPath);
-      setDownloadedTempPath(null);
+    if (downloadedSource) {
+      void releaseAudioSource(downloadedSource).catch(() => {});
+      setDownloadedSource(null);
     }
     setState("idle");
     setFile(null);
@@ -505,7 +553,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       return;
     }
     const currentFile = file;
-    const currentTempPath = downloadedTempPath;
+    const currentTempSource = downloadedSource;
     const runId = ++runIdRef.current;
     const requestId = crypto.randomUUID();
     activeRequestIdRef.current = requestId;
@@ -528,7 +576,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     try {
       const diarization = await buildDiarizationSettings();
       const res: FileTranscriptionResult = await transcribeFileWithSpeakers(
-        currentFile.path,
+        currentFile.fileId ? { fileId: currentFile.fileId } : currentFile.path,
         buildTranscriptionConfig(),
         diarization,
         currentFile.durationSeconds,
@@ -577,9 +625,9 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
         if (!noteRes.success || !noteRes.note)
           throw new Error(t("notes.upload.transcriptionFailed"));
         setNoteId(noteRes.note.id);
-        if (currentTempPath) {
-          window.electronAPI.deleteTempFile(currentTempPath);
-          setDownloadedTempPath(null);
+        if (currentTempSource) {
+          void releaseAudioSource(currentTempSource).catch(() => {});
+          setDownloadedSource(null);
         }
         setState("complete");
       } else {
@@ -662,11 +710,11 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
 
     urlDownloadActiveRef.current = true;
     try {
-      const res = await window.electronAPI.downloadUrlAudio(trimmed, downloadId);
+      const res = await downloadAudio(trimmed, downloadId);
 
       if (!mountedRef.current) {
         // Unmounted mid-download: nothing owns the temp file anymore, delete it.
-        if (res.success) window.electronAPI.deleteTempFile(res.tempPath);
+        if (res.success) void releaseAudioSource(res.source).catch(() => {});
         return;
       }
 
@@ -684,10 +732,11 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
         return;
       }
 
-      setDownloadedTempPath(res.tempPath);
+      setDownloadedSource(res.source);
       setFile({
         name: res.title,
-        path: res.tempPath,
+        path: typeof res.source === "string" ? res.source : "",
+        ...(typeof res.source === "string" ? {} : { fileId: res.source.fileId }),
         size: formatFileSize(res.sizeBytes),
         sizeBytes: res.sizeBytes,
         fromUrl: true,
