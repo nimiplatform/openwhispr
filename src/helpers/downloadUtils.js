@@ -446,11 +446,14 @@ async function extractZipWindows(zipPath, destDir) {
   }
 
   const command =
-    `Expand-Archive -Force -LiteralPath '${escapePowerShellSingleQuoted(zipPath)}' ` +
+    `Expand-Archive -Force -ErrorAction Stop -LiteralPath '${escapePowerShellSingleQuoted(zipPath)}' ` +
     `-DestinationPath '${escapePowerShellSingleQuoted(destDir)}'`;
 
+  const psEnv = { ...process.env };
+  delete psEnv.PSModulePath;
+
   return new Promise((resolve, reject) => {
-    execFile("powershell", ["-NoProfile", "-Command", command], (psError) => {
+    execFile("powershell", ["-NoProfile", "-Command", command], { env: psEnv }, (psError) => {
       if (psError) reject(new Error(`Zip extraction failed: ${psError.message}`));
       else resolve();
     });

@@ -129,6 +129,29 @@ test("extractArchive rejects on corrupt zip when both extraction methods fail", 
   }
 });
 
+test(
+  "extractArchive PowerShell fallback rejects a corrupt zip on Windows",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const tmp = makeTmpDir();
+    const zipPath = writeZip(tmp, "corrupt.zip", Buffer.from("not a zip file"));
+    const dest = path.join(tmp, "out");
+    fs.mkdirSync(dest);
+    const { extractArchive } = freshRequire({
+      runSystemTar: async () => {
+        throw new Error("system tar unavailable");
+      },
+    });
+    try {
+      await assert.rejects(() => extractArchive(zipPath, dest), /Zip extraction failed/);
+      assert.deepEqual(fs.readdirSync(dest), []);
+    } finally {
+      delete require.cache[downloadUtilsPath];
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+);
+
 test("extractArchive falls back to JS tar when system tar rejects a tar.gz archive", async () => {
   const tarCalls = [];
   const systemTarCalls = [];
@@ -159,9 +182,9 @@ test("extractArchive falls back to PowerShell when Windows tar rejects a zip arc
   const systemTarCalls = [];
 
   Object.defineProperty(process, "platform", { value: "win32" });
-  cp.execFile = (command, args, callback) => {
+  cp.execFile = (command, args, options, callback) => {
     execCalls.push({ command, args });
-    callback(null);
+    (typeof options === "function" ? options : callback)(null);
   };
 
   const archivePath = "C:\\cache\\binary.zip";
@@ -182,7 +205,7 @@ test("extractArchive falls back to PowerShell when Windows tar rejects a zip arc
         args: [
           "-NoProfile",
           "-Command",
-          "Expand-Archive -Force -LiteralPath 'C:\\cache\\binary.zip' -DestinationPath 'C:\\cache\\extract'",
+          "Expand-Archive -Force -ErrorAction Stop -LiteralPath 'C:\\cache\\binary.zip' -DestinationPath 'C:\\cache\\extract'",
         ],
       },
     ]);
@@ -199,9 +222,9 @@ test("extractArchive PowerShell fallback quotes apostrophe paths safely", async 
   const execCalls = [];
 
   Object.defineProperty(process, "platform", { value: "win32" });
-  cp.execFile = (command, args, callback) => {
+  cp.execFile = (command, args, options, callback) => {
     execCalls.push({ command, args });
-    callback(null);
+    (typeof options === "function" ? options : callback)(null);
   };
 
   const archivePath = "C:\\Users\\O'Brien\\cache\\binary.zip";
@@ -219,7 +242,7 @@ test("extractArchive PowerShell fallback quotes apostrophe paths safely", async 
     assert.deepEqual(execCalls[0].args, [
       "-NoProfile",
       "-Command",
-      "Expand-Archive -Force -LiteralPath 'C:\\Users\\O''Brien\\cache\\binary.zip' -DestinationPath 'C:\\Users\\O''Brien\\cache\\extract'",
+      "Expand-Archive -Force -ErrorAction Stop -LiteralPath 'C:\\Users\\O''Brien\\cache\\binary.zip' -DestinationPath 'C:\\Users\\O''Brien\\cache\\extract'",
     ]);
   } finally {
     cp.execFile = originalExecFile;

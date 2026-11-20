@@ -1,4 +1,9 @@
 openwhispr-mobile/patches/*.patch -whitespace
 LICENSE -text
 resources/licenses/* -text -whitespace
+
+# Package-managed text must retain canonical LF bytes on Windows checkouts.
+AGENTS.md text eol=lf
+.agents/skills/nimi-app-lifecycle/** text eol=lf
+.nimi/methodology/authority-authoring.yaml text eol=lf
 .github/workflows/nimi-app-release.yml text eol=lf
