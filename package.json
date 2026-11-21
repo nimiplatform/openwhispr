@@ -1,6 +1,6 @@
 {
   "name": "open-whispr",
-  "version": "1.10.6",
+  "version": "1.12.0",
   "description": "OpenWhispr desktop dictation, notes and assistant powered by the supervised Nimi AI Runtime",
   "main": "dist-electron/main.js",
   "private": true,
@@ -102,7 +102,7 @@
     "@electron/notarize": "^3.0.1",
     "@electron/rebuild": "4.2.1",
     "@eslint/js": "^10.0.1",
-    "@nimiplatform/app-tools": "^0.16.0-rc.10",
+    "@nimiplatform/app-tools": "^0.16.0-rc.12",
     "@nimiplatform/nimi-coding": "0.7.0",
     "@tailwindcss/vite": "^4.2.2",
     "@types/canvas-confetti": "^1.9.0",

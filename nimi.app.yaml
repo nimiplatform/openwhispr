@@ -1,7 +1,7 @@
 app_id: ai.nimi.openwhispr
 public_slug: openwhispr
 display_name: OpenWhispr
-version: 1.10.6
+version: 1.12.0
 profile: standalone
 manifest_role: submitted-input
 app_access:
@@ -56,9 +56,105 @@ storage_policy:
       purpose: Linux App-owned notes, recordings, history and settings
       expected_size_band: Megabytes for notes/settings; gigabytes depending on retained audio
 metadata:
-  summary: Desktop dictation, voice assistance and meeting notes using Nimi AI.
+  summary: Desktop voice dictation, multi-speaker meeting notes, audio transcription, and note-grounded AI chat powered by Nimi AI.
   icon: src/assets/icon.png
   release_notes: NIMI_RELEASE_NOTES.md
+  author: OpenWhispr Team (Nimi Adaptation)
+  homepage_url: https://github.com/nimiplatform/openwhispr
+  support_url: https://github.com/nimiplatform/openwhispr/issues
+  storefront:
+    category: writing-notes
+    default_locale: en
+    locales:
+      en:
+        tags:
+          - Voice Dictation
+          - Meeting Notes
+          - Transcription
+          - AI Assistant
+          - Local-First
+        highlights:
+          - title: Global Desktop Dictation
+            description: Capture speech from any window with custom hotkeys, optional Nimi-powered text cleanup, and searchable history.
+          - title: Multi-Speaker Meeting Notes
+            description: Generate structured AI summaries with decisions and action items while keeping timestamped speaker transcripts one click away.
+          - title: Note-Grounded AI Chat
+            description: Ask questions across your meetings and notes, pull open tasks, and draft updates without leaving your workspace.
+          - title: Unified Nimi AI Routing
+            description: Bind local on-device or cloud models independently for speech transcription, text generation, embeddings, and speaker matching.
+      zh:
+        display_name: OpenWhispr
+        summary: 接入 Nimi AI 的桌面语音听写、多说话人会议纪要、音视频转写与笔记问答助手。
+        introduction: NIMI_APP.zh.md
+        tags:
+          - 语音听写
+          - 会议纪要
+          - 音视频转写
+          - 笔记助手
+          - 本地优先
+        highlights:
+          - title: 全局桌面语音听写
+            description: 在任意窗口使用快捷键快速口述，可选 Nimi 文本润色并保留可搜索的历史记录。
+          - title: 多说话人会议纪要
+            description: 自动整理会议结论与行动项，一键切换查看按说话人区分的完整转写原文。
+          - title: 基于笔记的 AI 对话
+            description: 直接围绕会议与笔记提问、提炼待办事项并起草团队同步内容。
+          - title: Nimi 模型灵活编排
+            description: 为语音转写、文本生成、语义向量与说话人声纹分别配置本地或云端模型。
+    media:
+      cover:
+        path: assets/storefront/cover-en.webp
+        locales:
+          zh: assets/storefront/cover-zh.webp
+      gallery:
+        - id: dictation-home
+          kind: image
+          path: assets/storefront/dictation-home-en.webp
+          locales:
+            zh: assets/storefront/dictation-home-zh.webp
+          caption:
+            en: "Dictation Home: searchable daily dictation timeline grouped by date alongside quick calendar connection"
+            zh: 听写首页：按日期分组的语音听写历史时间线与快捷日历连接入口
+        - id: meeting-transcript
+          kind: image
+          path: assets/storefront/meeting-transcript-en.webp
+          locales:
+            zh: assets/storefront/meeting-transcript-zh.webp
+          caption:
+            en: "Meeting Transcript: speaker-labeled conversation view paired with one-click switching to Your Notes and AI Summary"
+            zh: 会议转录：按说话人清晰区分的对话视图，支持与「你的笔记」「AI 摘要」一键切换
+        - id: assistant-chat
+          kind: image
+          path: assets/storefront/assistant-chat-en.webp
+          locales:
+            zh: assets/storefront/assistant-chat-zh.webp
+          caption:
+            en: "Note-Grounded Chat: extract open action items and draft team status updates directly from saved meeting notes"
+            zh: 笔记问答助手：基于已保存会议纪要提炼未完成待办并起草团队进展同步
+        - id: audio-upload
+          kind: image
+          path: assets/storefront/audio-upload-en.webp
+          locales:
+            zh: assets/storefront/audio-upload-zh.webp
+          caption:
+            en: "Audio & Video Upload: drop MP3, WAV, M4A, MP4, or MOV files with optional speaker detection using Nimi models"
+            zh: 音视频导入转写：拖放 MP3、WAV、M4A、MP4、MOV 等文件并按需开启说话人检测
+        - id: custom-dictionary
+          kind: image
+          path: assets/storefront/dictionary-en.webp
+          locales:
+            zh: assets/storefront/dictionary-zh.webp
+          caption:
+            en: "Custom Dictionary & Snippets: manage project acronyms and domain vocabulary for higher transcription accuracy"
+            zh: 自定义词典与片段：维护项目缩写与专业术语，提升听写与会议转录准确率
+        - id: nimi-ai-settings
+          kind: image
+          path: assets/storefront/nimi-ai-settings-en.webp
+          locales:
+            zh: assets/storefront/nimi-ai-settings-zh.webp
+          caption:
+            en: "Nimi AI Settings: configure on-device or cloud models for Audio Transcribe, Text Generate, Text Embed, and Speaker Representations"
+            zh: Nimi AI 模型设置：为语音转写、文本生成、语义向量与说话人声纹统一配置本地或云端模型
 local_development:
   mobile:
     command: pnpm run dev:android

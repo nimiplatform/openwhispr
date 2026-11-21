@@ -1,29 +1,45 @@
 # OpenWhispr
 
-Use voice for dictation, assistance and meeting notes. OpenWhispr connects these tasks to the speech and text resources you configure in Nimi.
+Turn speech into clean text, structured meeting notes, and searchable knowledge on your desktop. OpenWhispr connects global dictation, meeting transcription, audio/video file import, and a note-grounded assistant to the local or cloud AI models you configure in Nimi.
 
-## Get started
+## What you can do
 
-Open OpenWhispr from Nimi Home and keep Nimi running. Select the required AI resources, allow microphone access when prompted and use the App's recording controls to capture your speech.
+- **Global desktop dictation**: Press your hotkey from any application to capture speech, optionally clean up phrasing and punctuation, and keep a searchable dictation history on Home.
+- **Meeting notes & multi-speaker transcripts**: Record meetings, organize notes into folders, generate structured AI summaries with decisions and action items, and switch to timestamped multi-speaker transcripts with one click.
+- **Note-grounded AI assistant**: Ask follow-up questions across your notes and transcripts, extract remaining tasks, or draft team updates directly from a meeting record.
+- **Audio & video file transcription**: Drop MP3, WAV, M4A, MP4, MOV, or other media files (or paste a supported link) to transcribe with optional speaker detection and export to Markdown, TXT, SRT, or JSON.
+- **Custom dictionary & snippets**: Teach OpenWhispr your team's acronyms, product names, and domain terms to improve recognition accuracy.
 
-Review the transcript before using or sharing it. Names, numbers and punctuation can be wrong. Voice assistance and meeting workflows may need additional text or audio capabilities beyond dictation.
+## Getting started
 
-## Remote workspace
+1. Launch **OpenWhispr** from **Nimi Home** and keep Nimi running in the background.
+2. Open **Settings → Speech to Text** (or **Language Model**) to choose your Nimi AI models—or apply your device's on-device Nimi models with one click.
+3. Grant microphone permission when prompted by your operating system, confirm your dictation shortcut under **Settings → Hotkeys**, and start dictating or recording a meeting note.
 
-The development Web and Android workspace lets you use the original PC notes, assistant, audio imports and foreground microphone recording. Keep Nimi Home and OpenWhispr open on the PC, sign in through the workspace's Nimi account entry, and allow its PC workspace in Home. Local development testing has verified original-record readback, synthetic file transcription, note assistant responses and reconnection on Web and Android. Android also saved text and source audio through its system Save screen. Live microphone and meeting recording remain unverified for this remote iteration.
+## Configuring Nimi AI models
 
-Nimi sign-in does not sign you into OpenWhispr’s optional business service. This workspace uses the PC App’s current guest or business account.
+OpenWhispr routes AI requests through four Nimi capability slots, each configurable independently between on-device local models and cloud providers:
 
-Model settings are shared by this canonical OpenWhispr App. Text generation changes affect both the assistant and text cleanup. Speech transcription, semantic search and speaker matching require their respective configured resources. A running task keeps the configuration with which it started.
+- **Audio Transcribe**: Powers voice dictation, meeting recording, and imported audio/video transcription.
+- **Text Generate**: Powers optional post-dictation text cleanup, meeting summaries, note actions, and assistant chat. If text cleanup is unavailable or fails, OpenWhispr preserves your original transcript.
+- **Text Embed**: Powers local semantic search across your notes and transcripts.
+- **Speaker Representations**: Powers multi-speaker differentiation in meetings and uploaded recordings.
 
-On a phone, keep the workspace in the foreground while recording. Select audio or video with the device file chooser, then use **Import selected audio** after returning; if the connection ended, reconnect before importing. Exported notes, transcripts and source audio use the system Save screen. Read saved work after reconnecting before repeating an action whose outcome is uncertain.
+Local models process audio and text on your PC. Cloud models send only the required audio or text to the cloud connector you configured in Nimi.
 
-Desktop shortcuts, automatic typing into other apps, system-audio capture, meeting detection and connected-calendar/account administration remain PC features. This is not an Android keyboard or background recorder. The separate mobile project and iOS product have not been converted.
+## Data handling & optional accounts
 
-## Privacy and conditions
+- **Local-first workspace**: Notes, meeting recordings, dictation history, custom dictionaries, and settings are stored in OpenWhispr's local workspace on your PC (`%USERPROFILE%/.openwhispr-nimi/` on Windows; standard application-support directories on macOS and Linux).
+- **Export & reset**: Export important notes, transcripts, or subtitles anytime using OpenWhispr's built-in export controls, and clear local data from **Settings → Privacy & Data**.
+- **Optional third-party services**: Signing in to an optional OpenWhispr account or connecting external calendars and integrations is separate from Nimi sign-in and is not required for local desktop dictation, notes, or Nimi-powered AI workflows.
 
-Recording depends on operating-system permissions and the selected input device. Capture only conversations you are permitted to record. Nimi manages AI connections; Local processing uses the selected local resource, while Cloud processing sends the required recording or text to the selected service.
+## Limitations & licensing
 
-Saved work belongs to the App's workspace. Export important notes and recordings through the available controls before changing workspaces or removing data. A recording or request that failed is not a completed transcript.
+- Always review transcripts and AI summaries before relying on or sharing them—names, numbers, technical terms, and punctuation may require manual correction.
+- Recording depends on operating-system permissions and your chosen input device. Only record conversations when you have permission from participants.
+- This published Nimi release targets **Windows x86_64** desktop. macOS, Linux, and separate mobile apps are not included in this release.
+- Adapted for Nimi from the open-source **OpenWhispr** project under the **MIT License** (Copyright © 2024 OpenWhispr Team).
 
-For help, report the feature, selected input device and error to the App provider. Remove private recordings, transcripts and account details from reports.
+## Help & support
+
+Report issues or share feedback at [github.com/nimiplatform/openwhispr/issues](https://github.com/nimiplatform/openwhispr/issues). Include the workflow, selected input device, and error details, and remove any private recordings, transcripts, or account credentials before posting.
