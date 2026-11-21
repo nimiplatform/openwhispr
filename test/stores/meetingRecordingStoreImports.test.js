@@ -19,3 +19,38 @@ test("meetingRecordingStore still loads under the renderer harness after the red
   assert.equal(initial.micPartial, "");
   assert.equal(initial.systemPartial, "");
 });
+
+test("Nimi meeting prepare forwards preferred language and merged personal/shared dictionary prompt", async (t) => {
+  const calls = [];
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        meetingTranscriptionPrepare: async (options) => {
+          calls.push(options);
+          return { success: true };
+        },
+      },
+    },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-meeting-nimi-prepare-",
+    mockModules: {
+      "/services/nimiClient":
+        "export const prepareNimiAIWork = async (signal) => { signal?.throwIfAborted(); };",
+    },
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { prepareTranscription } = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+
+  useSettingsStore.setState({
+    preferredLanguage: "en-US",
+    customDictionary: ["Personal"],
+    sharedDictionaryHints: { space: ["Team"], workspace: ["Company"] },
+  });
+  await prepareTranscription();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], {
+    language: "en",
+    prompt: "Personal, Team, Company",
+  });
+});

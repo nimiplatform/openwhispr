@@ -5,6 +5,7 @@ const path = require("node:path");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const {
+  SIGNED_OUT_AUTH_MOCK,
   createRendererServer,
   installBrowserGlobals,
   installHookDom,
@@ -45,7 +46,6 @@ async function renderChatStreaming(
     electronAPI = {},
     settings = {},
     onStreamComplete,
-    onResponseContent,
     live = false,
     stream,
     abortThrows = false,
@@ -62,12 +62,17 @@ async function renderChatStreaming(
   installBrowserGlobals(t, { window: { electronAPI } });
   const container = live ? installHookDom(t) : null;
   globalThis.__flushReasoning = {
-    processTextStreamingAI: (...args) => {
-      onRequest(...args);
+    processTextStreamingAI: (messages, config, tools) => {
+      onRequest(messages, config, tools);
+      config?.signal?.addEventListener(
+        "abort",
+        () => stream?.end(abortThrows ? new DOMException("aborted", "AbortError") : undefined),
+        { once: true }
+      );
       return stream.read();
     },
     cancelActiveStream: () =>
-      stream.end(abortThrows ? new DOMException("aborted", "AbortError") : undefined),
+      stream?.end(abortThrows ? new DOMException("aborted", "AbortError") : undefined),
     destroy() {},
   };
   t.after(() => {
@@ -75,7 +80,12 @@ async function renderChatStreaming(
   });
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-chat-streaming-flush-test-",
-    mockModules: { "/services/ReasoningService": "export default globalThis.__flushReasoning;" },
+    mockModules: {
+      ...SIGNED_OUT_AUTH_MOCK,
+      "/services/ReasoningService": "export default globalThis.__flushReasoning;",
+      "/nimiNotes":
+        "export const searchNimiNotes=async()=>({notes:[]});export const readNimiNote=()=>{throw new Error('unexpected note read');};",
+    },
   });
   const [{ default: viteI18next }, { initReactI18next }] = await Promise.all([
     vite.ssrLoadModule("i18next"),
@@ -96,21 +106,16 @@ async function renderChatStreaming(
   const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
   usePolicyStore.setState({ status: "unmanaged", appVersion: "1.8.3", policy: null });
   useSettingsStore.setState({
-    chatAgentMode: "self-hosted",
-    chatAgentProvider: "lan",
-    chatAgentModel: "qwen3-4b-q4_k_m",
-    chatAgentRemoteUrl: "http://127.0.0.1:11434/v1",
-    chatAgentDisableThinking: true,
     isSignedIn: false,
     ...settings,
   });
 
   const { useChatStreaming } = await vite.ssrLoadModule("/components/chat/useChatStreaming.ts");
   await (await vite.ssrLoadModule("/i18n.ts")).default.changeLanguage("en");
+
   let messages = [];
   let committedMessages = [];
   let renderMessages;
-  let responseContentCalls = 0;
   let contentWrites = 0;
   let dispatches = 0;
   const snapshots = [];
@@ -138,10 +143,6 @@ async function renderChatStreaming(
       messages: live ? stateMessages : messages,
       setMessages,
       onStreamComplete,
-      onResponseContent: () => {
-        responseContentCalls += 1;
-        onResponseContent?.();
-      },
     });
     return null;
   }
@@ -165,7 +166,6 @@ async function renderChatStreaming(
     getMessages: () => messages,
     getCommittedMessages: () => committedMessages,
     getAgentState: () => captured.agentState,
-    getResponseContentCalls: () => responseContentCalls,
     getContentWrites: () => contentWrites,
     getDispatches: () => dispatches,
     snapshots,
@@ -223,9 +223,10 @@ async function assertNoLateWrites(harness) {
   assert.deepEqual(harness.getMessages(), messages);
 }
 
-const ERROR_PREFIX = JSON.parse(
+const ENGLISH_TRANSLATION = JSON.parse(
   fs.readFileSync(path.join(__dirname, "../../src/locales/en/translation.json"), "utf8")
-).agentMode.chat.errorPrefix;
+);
+const ERROR_PREFIX = ENGLISH_TRANSLATION.agentMode.chat.errorPrefix;
 
 test("fifty normalized tokens batch content writes while retaining the full reply", async (t) => {
   const deltas = Array.from({ length: 50 }, (_, i) => `tok${i} `);
@@ -267,6 +268,7 @@ test("paced tokens flush during the stream, rearm the timer, and persist the fin
   assert.equal(harness.getDispatches(), initialDispatches + 2);
   assert.equal(harness.getCommittedMessages()[0].content, "First batch, second");
   await harness.emit({ type: "content", text: ", tail" });
+  await harness.emit({ type: "done", finishReason: "stop" });
   await harness.finish();
 
   const [assistant] = harness.getCommittedMessages();
@@ -280,8 +282,10 @@ test("paced tokens flush during the stream, rearm the timer, and persist the fin
       toolCalls: undefined,
     },
   ]);
-  assert.deepEqual(harness.delivered, harness.persisted);
-  assert.equal(harness.getResponseContentCalls(), 1);
+  assert.deepEqual(
+    harness.delivered,
+    harness.persisted.map((saved) => ({ ...saved, onlyRead: true }))
+  );
   await assertNoLateWrites(harness);
 });
 
@@ -289,7 +293,6 @@ for (const abortThrows of [false, true]) {
   test(`Stop flushes a pending token when abort ${abortThrows ? "throws" : "ends the stream"}`, async (t) => {
     const harness = await startControlledChat(t, { abortThrows });
     await harness.emit({ type: "content", text: "Partial reply" });
-    assert.equal(harness.getResponseContentCalls(), 1, "the hook consumed the token");
     assert.equal(harness.getCommittedMessages()[0].content, "", "the timer has not fired");
     await harness.cancel();
     assert.equal(harness.getCommittedMessages()[0].content, "Partial reply");
@@ -304,7 +307,6 @@ for (const abortThrows of [false, true]) {
 test("unmount before the first flush preserves the received partial reply without delivery", async (t) => {
   const harness = await startControlledChat(t);
   await harness.emit({ type: "content", text: "Partial reply" });
-  assert.equal(harness.getResponseContentCalls(), 1);
   assert.equal(harness.getCommittedMessages()[0].content, "");
   const assistantId = harness.getMessages()[0].id;
   await harness.navigate();
@@ -324,10 +326,16 @@ test("unmount before the first flush preserves the received partial reply withou
 test("an error after a consumed token cancels its pending flush", async (t) => {
   const harness = await startControlledChat(t);
   await harness.emit({ type: "content", text: "Partial reply" });
-  assert.equal(harness.getResponseContentCalls(), 1, "the hook consumed the token before failure");
   assert.equal(harness.getCommittedMessages()[0].content, "");
   await harness.finish(new Error("boom"));
-  assert.equal(harness.getCommittedMessages()[0].content, `${ERROR_PREFIX}: boom`);
+  assert.equal(
+    harness.getCommittedMessages()[0].content,
+    `${ERROR_PREFIX}: Nimi returned an unexpected error.`
+  );
+  assert.equal(
+    harness.getCommittedMessages()[0].error?.technicalDetails?.underlyingError,
+    "boom"
+  );
   assert.equal(harness.getCommittedMessages()[0].isStreaming, false);
   assert.deepEqual(harness.persisted, []);
   assert.deepEqual(harness.delivered, []);
@@ -354,8 +362,9 @@ for (const withContent of [true, false]) {
     );
     assert.equal(harness.getCommittedMessages()[0].content, content);
     assert.equal(harness.getAgentState(), "tool-executing");
+    // The fake clock stands at 1000 throughout.
     assert.deepEqual(harness.getCommittedMessages()[0].toolCalls, [
-      { ...call, status: "executing" },
+      { ...call, status: "executing", startedAt: 1000, textOffset: content.length },
     ]);
 
     await harness.emit({
@@ -365,10 +374,21 @@ for (const withContent of [true, false]) {
       displayText: "Found one note",
       metadata,
     });
-    const toolCalls = [{ ...call, status: "completed", result: "Found one note", metadata }];
+    const toolCalls = [
+      {
+        ...call,
+        status: "completed",
+        startedAt: 1000,
+        textOffset: content.length,
+        finishedAt: 1000,
+        result: "Found one note",
+        metadata,
+      },
+    ];
     assert.deepEqual(harness.getCommittedMessages()[0].toolCalls, toolCalls);
     assert.equal(harness.getAgentState(), "streaming");
     if (withContent) await harness.emit({ type: "content", text: "Found it." });
+    await harness.emit({ type: "done", finishReason: "stop" });
     await harness.finish();
     const [assistant] = harness.getCommittedMessages();
     assert.equal(assistant.content, withContent ? "Searching notes. Found it." : "");
@@ -377,8 +397,10 @@ for (const withContent of [true, false]) {
     assert.deepEqual(harness.persisted, [
       { assistantId: assistant.id, content: assistant.content, toolCalls },
     ]);
-    assert.deepEqual(harness.delivered, withContent ? harness.persisted : []);
-    assert.equal(harness.getResponseContentCalls(), 1);
+    assert.deepEqual(
+      harness.delivered,
+      withContent ? harness.persisted.map((saved) => ({ ...saved, onlyRead: true })) : []
+    );
     await assertNoLateWrites(harness);
   });
 }
@@ -401,4 +423,18 @@ test("plainTextResponse appends instructions to the separate Nimi system prompt"
   assert.equal(requests.length, 2);
   assert.match(requests[0].systemPrompt, /OUTPUT FORMAT:/);
   assert.doesNotMatch(requests[1].systemPrompt, /OUTPUT FORMAT:/);
+});
+
+test("a service abort releases the mounted chat's busy state", async (t) => {
+  const stream = {
+    async *read() {
+      yield { type: "content", text: "Partial" };
+      yield { type: "done", finishReason: "abort" };
+    },
+    end() {},
+  };
+  const chat = await renderChatStreaming(t, { stream, live: true });
+  await React.act(async () => chat.captured.sendToAI("Go", []));
+  assert.equal(chat.getAgentState(), "idle");
+  assert.equal(chat.getMessages()[0].isStreaming, false);
 });

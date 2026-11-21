@@ -10,7 +10,9 @@ const selection = [{ capabilityContract: "audio.transcribe", state: "ready" }];
 const services = { aiConfig: { get: async () => ({ effectiveSelections: selection }) } };
 Module._load = function (name, parent, main) {
   if (name === "electron")
-    return { app: { getPath: () => process.cwd(), isReady: () => false, isPackaged: false } };
+    return {
+      app: { getPath: () => require("node:os").tmpdir(), isReady: () => false, isPackaged: false },
+    };
   if (name === "./tokenStore") return { getGeneration: () => authGeneration, subscribe() {} };
   if (name === "./nimiBusinessAI")
     return {

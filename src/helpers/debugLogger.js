@@ -1,6 +1,7 @@
 const { version: appVersion } = require("./appIdentity");
 const { getAppDataDirectory } = require("./appData");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { app } = require("electron");
 
@@ -78,6 +79,11 @@ class DebugLogger {
       this.info("System Info", {
         appVersion: appVersion,
         platform: process.platform,
+        // The OS build decides which system-audio capture a meeting can use
+        // (Windows process loopback needs 10 2004+, the macOS tap 14.2+).
+        osRelease: os.release(),
+        osVersion: os.version(),
+        arch: process.arch,
         nodeVersion: process.version,
         electronVersion: process.versions.electron,
         appPath: app.getAppPath(),

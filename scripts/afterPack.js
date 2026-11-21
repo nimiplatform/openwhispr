@@ -12,6 +12,10 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 const { Arch } = require("electron-builder");
 const { buildLinuxWrapperScript } = require("./lib/linux-launcher");
+const {
+  shouldVerifyLinuxSqliteBaseline,
+  verifyLinuxSqliteBaseline,
+} = require("./verify-linux-sqlite");
 
 // ---------------------------------------------------------------------------
 // macOS resource binary signing
@@ -216,6 +220,28 @@ function verifyUnpackedBinaries(context) {
 }
 
 // ---------------------------------------------------------------------------
+// Model catalog pin
+// ---------------------------------------------------------------------------
+
+// Only release.yml pins the signed publication of the bundled catalog. Any other build
+// bundles it as version 0, which every cached publication overrides, even an older one.
+function verifyRegistryPinned(argv, metadata) {
+  if (metadata.publicationCommit) return;
+  const index = argv.findIndex(
+    (arg) => arg === "--publish" || arg === "-p" || arg.startsWith("--publish=")
+  );
+  const policy = index === -1 ? null : (argv[index].split("=")[1] ?? argv[index + 1]);
+  if (policy && policy !== "never") {
+    throw new Error(
+      "afterPack: this build publishes but bundles model catalog version 0. Run `npm run model-registry:pin-release` first."
+    );
+  }
+  console.warn(
+    "  afterPack: model catalog not pinned (version 0); fine for testing, not for release"
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Main hook
 // ---------------------------------------------------------------------------
 
@@ -241,13 +267,18 @@ function verifyPackagedDatabase(context) {
 }
 
 exports.default = async function (context) {
+  verifyRegistryPinned(process.argv, require("../src/models/registryMetadata.json"));
   wrapLinuxBinary(context);
   verifyMeetingAecHelper(context);
   verifyUnpackedBinaries(context);
   verifyPackagedDatabase(context);
+  if (shouldVerifyLinuxSqliteBaseline(context.electronPlatformName, Arch[context.arch])) {
+    verifyLinuxSqliteBaseline(context.appOutDir, `${context.packager.executableName}-app`);
+  }
   registerMacResourceBinariesForSigning(context);
 };
 
 exports.verifyWindowsKeyListener = verifyWindowsKeyListener;
 exports.verifyUnpackedBinaries = verifyUnpackedBinaries;
 exports.verifyPackagedDatabase = verifyPackagedDatabase;
+exports.verifyRegistryPinned = verifyRegistryPinned;

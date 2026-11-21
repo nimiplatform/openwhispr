@@ -1,5 +1,4 @@
 import { runNimiRequest } from "./nimiClient";
-import type { NoteItem } from "../types/electron";
 
 export interface FileTranscriptionConfig {
   language: string;
@@ -34,10 +33,14 @@ export async function transcribeFile(
     requestId?: string;
     timestamps?: boolean;
     signal?: AbortSignal;
+    isCancelled?: () => boolean;
     retainForNote?: boolean;
     numSpeakers?: number | null;
   } = {}
 ): Promise<FileTranscriptionResult> {
+  if (options.isCancelled?.()) {
+    return { success: false, error: "Cancelled", code: "TRANSCRIPTION_CANCELLED" };
+  }
   return runNimiRequest<FileTranscriptionResult>(
     "openwhispr.ai.transcribe-file",
     {
@@ -58,7 +61,12 @@ export async function transcribeFileWithSpeakers(
   config: FileTranscriptionConfig,
   diarization: DiarizationSettings,
   _durationSeconds?: number | null,
-  options: { requestId?: string; timestamps?: boolean; signal?: AbortSignal } = {}
+  options: {
+    requestId?: string;
+    timestamps?: boolean;
+    signal?: AbortSignal;
+    isCancelled?: () => boolean;
+  } = {}
 ): Promise<FileTranscriptionResult> {
   return transcribeFile(filePath, config, diarization.enabled, {
     ...options,
@@ -76,6 +84,8 @@ export interface TranscriptionApiKeys {
   tinfoilApiKey: string;
   deepgramApiKey: string;
   assemblyaiApiKey: string;
+  elevenlabsApiKey: string;
+  openrouterApiKey: string;
   customTranscriptionApiKey?: string;
 }
 
@@ -97,6 +107,10 @@ export function getTranscriptionApiKey(provider: string, keys: TranscriptionApiK
       return keys.deepgramApiKey;
     case "assemblyai":
       return keys.assemblyaiApiKey;
+    case "elevenlabs":
+      return keys.elevenlabsApiKey;
+    case "openrouter":
+      return keys.openrouterApiKey;
     case "custom":
       return keys.customTranscriptionApiKey || "";
     default:

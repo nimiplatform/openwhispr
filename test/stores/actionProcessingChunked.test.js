@@ -1,25 +1,31 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
+
 const ACTION = { id: 1, name: "Generate Notes", prompt: "Summarize the meeting." };
 const LABELS = {
   noModel: "Nimi model unavailable",
   noEndpoint: "obsolete endpoint",
   actionFailed: "failed",
 };
-async function loadStore(t, { state = "ready", processText } = {}) {
+
+async function loadStore(t, { state = "ready", storage = {}, processText } = {}) {
   const updates = [],
     calls = [],
     legacyCalls = [];
   installBrowserGlobals(t, {
-    initialStorage: { noteFormattingMode: "self-hosted", noteFormattingRemoteUrl: "" },
+    initialStorage: {
+      noteFormattingMode: "self-hosted",
+      noteFormattingRemoteUrl: "",
+      ...storage,
+    },
     window: {
       electronAPI: {
         updateNote: async (id, value) => {
           updates.push({ id, value });
           return { success: true };
         },
-        getNote: async () => ({ enhanced_content: "prior summary" }),
+        getNote: async (noteId) => ({ id: noteId, enhanced_content: "prior summary" }),
         getLocalContextBudget: async () => {
           legacyCalls.push("budget");
           throw new Error("retired owner");
@@ -50,6 +56,7 @@ async function loadStore(t, { state = "ready", processText } = {}) {
   const store = await vite.ssrLoadModule("/stores/actionProcessingStore.ts");
   return { store, updates, calls, legacyCalls };
 }
+
 async function waitFor(fn) {
   for (let i = 0; i < 200; i++) {
     if (fn()) return;
@@ -57,15 +64,18 @@ async function waitFor(fn) {
   }
   throw Error("timed out");
 }
+
 const inputLimit = () =>
   Object.assign(new Error("declared Runtime input refusal"), {
     reasonCode: "AI_INPUT_LIMIT_EXCEEDED",
   });
+
 const material = () => ({
   notes: "Manual notes: keep the budget.",
   meetingContext: "Named people: 林遥.",
   transcript: "林遥: Wednesday orbit, Friday budget, 720000 yuan.\n".repeat(2500),
 });
+
 const run = (f, options = {}) => {
   const m = material();
   f.store.runBackgroundAction(
@@ -77,6 +87,7 @@ const run = (f, options = {}) => {
     LABELS
   );
 };
+
 test("Nimi readiness admits notes without old model or self-hosted endpoint choices", async (t) => {
   const f = await loadStore(t);
   run(f);
@@ -85,6 +96,7 @@ test("Nimi readiness admits notes without old model or self-hosted endpoint choi
   assert.equal(f.legacyCalls.length, 0);
   assert.ok(f.calls[0].config.signal instanceof AbortSignal);
 });
+
 test("unavailable Nimi text reports its real settings entry without calling inference", async (t) => {
   const f = await loadStore(t, { state: "blocked" });
   run(f);
@@ -93,6 +105,7 @@ test("unavailable Nimi text reports its real settings entry without calling infe
   assert.equal(f.updates.length, 0);
   assert.equal(f.store.consumeErrorEvents()[0].settingsTarget, "llms");
 });
+
 test("a Runtime limit splits only the transcript then merges actual part replies", async (t) => {
   const f = await loadStore(t, {
     processText: (_text, config, count) => {
@@ -107,12 +120,138 @@ test("a Runtime limit splits only the transcript then merges actual part replies
   const parts = f.calls.filter((c) => /this part only/i.test(c.config.systemPrompt));
   assert.ok(parts.length > 1);
   assert.ok(parts.every((c) => c.text.includes("Named people: 林遥.")));
+  assert.ok(parts.every((c) => /naming who said it by label/.test(c.config.systemPrompt)));
   const merged = f.calls.at(-1);
   assert.ok(merged.text.includes("Manual notes: keep the budget."));
   assert.ok(merged.text.includes("Declared part details"));
   assert.equal(f.legacyCalls.length, 0);
   assert.equal(f.updates[0].value.enhanced_content, "Declared merged notes");
 });
+
+test("a transcript without speaker labels is packed without a prose prefix", async (t) => {
+  const f = await loadStore(t, {
+    processText: (_text, config, count) => {
+      if (count === 1) throw inputLimit();
+      return /this part only/i.test(config.systemPrompt) ? "Part notes" : "Merged notes";
+    },
+  });
+  const transcript =
+    "Meeting at 10:30 we discussed the rollout plan. " +
+    "Then we covered the budget and the hiring plan. ".repeat(3500).trim();
+  f.store.runBackgroundAction(
+    21,
+    transcript,
+    "hash",
+    ACTION,
+    {
+      material: { notes: "", meetingContext: "", transcript },
+      isMeetingNote: false,
+      hasPlainTranscript: true,
+    },
+    LABELS
+  );
+  await waitFor(() => f.updates.length);
+  assert.deepEqual(f.store.consumeErrorEvents(), []);
+  const parts = f.calls.slice(1, -1);
+  assert.ok(parts.length > 1);
+  assert.equal(
+    parts
+      .map((call) => call.text)
+      .join("")
+      .split("Meeting at 10:").length - 1,
+    1
+  );
+  for (const part of parts) {
+    assert.match(
+      part.config.systemPrompt,
+      /a transcript in plain text, whose lines carry no speaker labels/
+    );
+    assert.match(part.config.systemPrompt, /with its owner only where the material names one/);
+    assert.match(
+      part.config.systemPrompt,
+      /NEVER guess or invent who said something or who owns a task/
+    );
+    assert.doesNotMatch(part.config.systemPrompt, /speaker's label|by label|Meeting Context/);
+  }
+  const { compileTemplatePrompt } = await import("../../src/helpers/templatePrompts.js");
+  assert.ok(
+    f.calls
+      .at(-1)
+      .config.systemPrompt.startsWith(compileTemplatePrompt(ACTION, { hasPlainTranscript: true })),
+    "the merge pass carries the plain-transcript rule"
+  );
+});
+
+test("a transcript in plain text gets its own prompt and the dictionary, and owners it names become mentions", async (t) => {
+  const { compileTemplatePrompt, compileSummaryActionPrompt } =
+    await import("../../src/helpers/templatePrompts.js");
+  const reply = [
+    "## Action Items",
+    "- [ ] Fix the build by Friday — Alice",
+    "- [ ] Book the room — Priya",
+    "- [ ] Send the revised proposal",
+  ].join("\n");
+  const f = await loadStore(t, {
+    storage: { customDictionary: JSON.stringify(["Alice Ng"]) },
+    processText: () => reply,
+  });
+  const plainOptions = { isMeetingNote: false, hasPlainTranscript: true };
+  const plainMaterial = {
+    notes: "",
+    meetingContext: "",
+    transcript: "Alice, can you fix the build by Friday? Sure.",
+  };
+
+  f.store.runBackgroundAction(
+    40,
+    plainMaterial.transcript,
+    "hash",
+    ACTION,
+    {
+      material: plainMaterial,
+      ...plainOptions,
+      knownPeople: [{ name: "Alice Ng", email: "alice@example.com" }],
+    },
+    LABELS
+  );
+  await waitFor(() => f.updates.length === 1);
+  const instructions = compileTemplatePrompt(ACTION, plainOptions);
+  assert.equal(f.updates[0].value.enhancement_prompt, instructions);
+  assert.ok(f.calls[0].config.systemPrompt.startsWith(instructions));
+  assert.ok(
+    f.calls[0].config.systemPrompt.endsWith("Alice Ng"),
+    "a transcript gets the custom dictionary"
+  );
+  assert.equal(
+    f.updates[0].value.enhanced_content,
+    [
+      "## Action Items",
+      "- [ ] Fix the build by Friday — [@Alice Ng](mention:alice%40example.com)",
+      "- [ ] Book the room — Priya",
+      "- [ ] Send the revised proposal",
+    ].join("\n")
+  );
+
+  const shorten = { id: 2, kind: "action", output: "summary", prompt: "Make it shorter." };
+  f.store.runBackgroundAction(
+    43,
+    plainMaterial.transcript,
+    "hash",
+    shorten,
+    { material: plainMaterial, ...plainOptions, fromSummary: false },
+    LABELS
+  );
+  await waitFor(() => f.updates.length === 2);
+  assert.ok(
+    f.calls
+      .at(-1)
+      .config.systemPrompt.startsWith(
+        compileSummaryActionPrompt(shorten, { fromSummary: false, ...plainOptions })
+      ),
+    "a first summary from a summary action gets the plain-transcript preamble"
+  );
+});
+
 test("a refused part is divided further without fabricated model capacity", async (t) => {
   let partRefused = false;
   const f = await loadStore(t, {
@@ -130,6 +269,7 @@ test("a refused part is divided further without fabricated model capacity", asyn
   assert.ok(partRefused);
   assert.equal(f.legacyCalls.length, 0);
 });
+
 test("empty part output cannot silently remove its original recording", async (t) => {
   const f = await loadStore(t, {
     processText: (_text, _config, count) => {
@@ -142,6 +282,7 @@ test("empty part output cannot silently remove its original recording", async (t
   assert.equal(f.updates.length, 0);
   assert.equal(f.store.consumeErrorEvents()[0].messageKey, "notes.actions.emptyReply");
 });
+
 test("plain notes refused by Runtime are never condensed as if they were transcripts", async (t) => {
   const f = await loadStore(t, {
     processText: () => {
@@ -153,6 +294,7 @@ test("plain notes refused by Runtime are never condensed as if they were transcr
   assert.equal(f.calls.length, 1);
   assert.equal(f.updates.length, 0);
 });
+
 test("cancel aborts the exact Nimi call and prevents its late note write", async (t) => {
   let complete;
   const f = await loadStore(t, {

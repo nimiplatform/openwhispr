@@ -6,6 +6,9 @@ const crypto = require("crypto");
 const debugLogger = require("./debugLogger");
 const { isPortAvailable } = require("../utils/serverUtils");
 const { broadcastToWindows } = require("./windowBroadcast");
+const { NOTE_TEXT_FIELDS } = require("./noteFieldSync");
+const { isAudioPolicyRefusal } = require("./audioPolicyRefusals");
+const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
 
 const PORT_RANGE_START = 8200;
 const PORT_RANGE_END = 8219;
@@ -101,6 +104,82 @@ function unwrapMutationResult(result, label) {
     throw new Error(result?.error || `Failed to write ${label}`);
   }
   return result[label];
+}
+
+// What a CLI edit may change: a note's own content and its folder. Its space,
+// identity and sync state belong to sync and main's move rules (D31, D39), which
+// a raw cloud_id or client_note_id from a local caller would get around. Those
+// are dropped, as the cloud v1 PATCH drops keys it doesn't take, so a CLI that
+// sends back the whole row it read still saves its edit (D44). Only a space_id
+// naming another space is refused: a move goes through folder_id and the rules,
+// and must never look like it worked. Anything else is dropped, as updateNote
+// always ignored it.
+const CLI_NOTE_EDIT_FIELDS = [
+  "title",
+  "content",
+  "enhanced_content",
+  "enhancement_prompt",
+  "enhancement_template_id",
+  "enhanced_at_content_hash",
+  "transcript",
+  "calendar_event_id",
+  "participants",
+  "diarization_enabled",
+  "expected_speaker_count",
+  "folder_id",
+  "clear_fields",
+];
+const SYNC_OWNED_NOTE_FIELDS = new Set([
+  "space_id",
+  "cloud_id",
+  "client_note_id",
+  "sync_status",
+  "left_team",
+  "account_id",
+  "deleted_at",
+  "cloud_updated_at",
+  "cloud_revision",
+  "cloud_create_rejected",
+  "cloud_create_pending",
+  "cloud_create_attempted",
+  "owner_user_id",
+  "updated_by_user_id",
+  "content_sync_operation",
+  "enhanced_content_sync_operation",
+]);
+
+function cliNoteEdit(body, note) {
+  if ("space_id" in body && String(body.space_id ?? "") !== String(note.space_id ?? "")) {
+    const err = new Error("space_id can't be changed; move the note with folder_id");
+    err.code = "VALIDATION";
+    throw err;
+  }
+  const dropped = Object.keys(body).filter((field) => SYNC_OWNED_NOTE_FIELDS.has(field));
+  if (dropped.length > 0) {
+    debugLogger.debug(
+      "CLI bridge dropped sync-owned note fields",
+      { noteId: note.id, fields: dropped },
+      "cli-bridge"
+    );
+  }
+  const edit = Object.fromEntries(
+    CLI_NOTE_EDIT_FIELDS.filter((field) => field in body).map((field) => [field, body[field]])
+  );
+  return withProvidedBlanksCleared(edit);
+}
+
+// The public v1 contract: a provided blank content or enhanced_content clears
+// that field. updateNote treats a bare blank as unconfirmed (never synced as a
+// clear), so the bridge states the intent; updateNote still validates it.
+function withProvidedBlanksCleared(body) {
+  const blanks = NOTE_TEXT_FIELDS.filter(
+    (field) =>
+      field in body &&
+      (body[field] == null || (typeof body[field] === "string" && !body[field].trim()))
+  );
+  if (blanks.length === 0 || (body.clear_fields !== undefined && !Array.isArray(body.clear_fields)))
+    return body;
+  return { ...body, clear_fields: [...new Set([...(body.clear_fields ?? []), ...blanks])] };
 }
 
 class CliBridge {
@@ -268,6 +347,15 @@ class CliBridge {
       sendV1Error(res, 400, "validation_error", err.message);
       return;
     }
+    // The cloud /v1 API answers every organization policy denial this way.
+    if (
+      isAudioPolicyRefusal(err) ||
+      isLocalModelPolicyRefusal(err) ||
+      err.code === "DEVICE_POLICY_BLOCKED"
+    ) {
+      sendV1Error(res, 403, "forbidden", err.message);
+      return;
+    }
     debugLogger.error("CLI bridge route error", { error: err.message }, "cli-bridge");
     sendV1Error(res, 500, "internal_error", err.message || "Internal server error");
   }
@@ -371,9 +459,6 @@ class CliBridge {
       return fs.realpathSync(value);
     };
 
-    // Picks the requested model, or the one the app is set to use, and refuses
-    // anything not on disk so the engines' own errors stay genuine failures.
-
     const requireSuccess = (result, message) => {
       if (!result?.success) {
         const err = new Error(result?.error || message);
@@ -440,7 +525,7 @@ class CliBridge {
           err.code = "NOT_FOUND";
           throw err;
         }
-        const result = db.updateNote(id, body || {});
+        const result = db.updateNote(id, cliNoteEdit(body || {}, existing));
         // The note exists, so a remaining error names a folder or space that doesn't.
         if (result.error) {
           const err = new Error(result.error);
@@ -541,16 +626,24 @@ class CliBridge {
           throw Object.assign(new Error("'language' must be a string"), { code: "VALIDATION" });
         const language =
           typeof body?.language === "string" && body.language ? body.language : undefined;
-        ipc.approveAudioPath(real);
-        const result = await require("./nimiAI").transcribeCliFile(
-          { filePath: real, language },
-          signal
-        );
+        const runTranscribe = (policySignal) => {
+          ipc.approveAudioPath(real);
+          return require("./nimiAI").transcribeCliFile(
+            { filePath: real, language },
+            policySignal || signal
+          );
+        };
+        const result = ipc._audioFeaturePolicy
+          ? await ipc._audioFeaturePolicy.run({ signal }, "upload", runTranscribe)
+          : await runTranscribe(signal);
         if (!result?.success) {
           if (result?.code === "NO_SPEECH_DETECTED" || result?.message === "No audio detected") {
             return { data: { text: "", warning: "No speech detected" } };
           }
-          throw new Error(result?.error || result?.message || "Nimi transcription failed");
+          throw Object.assign(
+            new Error(result?.error || result?.message || "Nimi transcription failed"),
+            result?.code ? { code: result.code } : {}
+          );
         }
         return { data: { text: result.text } };
       }),
@@ -580,6 +673,11 @@ class CliBridge {
       }),
       param("DELETE", "/v1/transcriptions/", "/audio", "id", ({ params }) => {
         const id = requireId(params, "transcription");
+        if (!db.getTranscriptionById(id)) {
+          const err = new Error(`Transcription ${id} not found`);
+          err.code = "NOT_FOUND";
+          throw err;
+        }
         const result = ipc.audioStorageManager.deleteAudio(id);
         if (!result?.success) {
           throw new Error(`Failed to delete audio for transcription ${id}`);

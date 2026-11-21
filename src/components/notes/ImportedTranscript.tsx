@@ -105,10 +105,12 @@ export function ImportedTranscript(props: Props) {
                     speakerId={first.speaker}
                     segment={first}
                     resolvedName={resolveSegmentSpeakerName(first, props.speakerMappings)}
+                    isNameFromMapping={Boolean(props.speakerMappings?.[first.speaker])}
                     speakerProfiles={props.speakerProfiles}
                     participants={props.participants}
                     colorIdx={index % 8}
                     isOriginallyYou={first.speaker === "you"}
+                    recorderLabel={first.recorderName || t("notes.speaker.you")}
                     onMap={props.onMapSpeaker}
                     onConfirm={props.onConfirmSuggestion}
                     onDismiss={props.onDismissSuggestion}

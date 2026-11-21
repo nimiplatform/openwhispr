@@ -3,6 +3,7 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { Toggle } from "../ui/toggle";
 import { SettingsRow } from "../ui/SettingsSection";
 import NimiAISettings from "./NimiAISettings";
+
 export function MeetingSpeakerDetectionRow() {
   const { t } = useTranslation();
   const speakerDiarizationEnabled = useSettingsStore((s) => s.speakerDiarizationEnabled);
@@ -32,8 +33,10 @@ function MeetingEchoCancellationRow() {
     </SettingsRow>
   );
 }
+
 export function MeetingTranscriptionPanel() {
   const { t } = useTranslation();
+
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">{t("nimi.meetingModelRequirements")}</p>

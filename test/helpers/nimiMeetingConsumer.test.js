@@ -127,7 +127,8 @@ test("original manual naming consumes only that note's persisted voice, with a t
   assert.deepEqual(profile.representations[0], historicalVoice);
   assert.deepEqual(database.getNoteSpeakerEmbeddings(note.id), []);
 });
-IPC.prototype.setupHandlers.call(
+const { withDevicePolicy } = require("./harness/devicePolicy");
+const ipcContext = withDevicePolicy(
   new Proxy(
     {
       databaseManager: database,
@@ -154,6 +155,7 @@ IPC.prototype.setupHandlers.call(
     { get: (value, key) => (key in value ? value[key] : anything()) }
   )
 );
+IPC.prototype.setupHandlers.call(ipcContext);
 const invoke = (name, ...args) => handlers.get(name)({ sender: owner }, ...args);
 
 test("original transcript export IPC selects only that note's aligned media before opening a picker", async () => {
@@ -642,6 +644,8 @@ test("meeting dictionary over-budget and selected-resource refusal cannot become
 });
 test.after(() => {
   ai.invalidate();
+  ipcContext.metaActivation?.dispose?.();
+  ipcContext.productEvents?.dispose?.();
   database.db.close();
   Module._load = originalLoad;
   fs.rmSync(root, { recursive: true, force: true });

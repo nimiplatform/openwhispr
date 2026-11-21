@@ -7,6 +7,9 @@ import { SettingsProvider } from "../hooks/useSettings";
 import { useTheme } from "../hooks/useTheme";
 import { usePolicyStore } from "../stores/policyStore";
 import { useSettingsStore } from "../stores/settingsStore";
+import { useWorkspaceStore } from "../stores/workspaceStore";
+import { useSkillsStore } from "../stores/skillsStore";
+import { resetForAccountChange as resetChatForAccountChange } from "../stores/chatTurnStore";
 import type { OrgPolicy } from "../types/policy";
 import { clearBatchQueue } from "../stores/batchQueueStore";
 import ControlPanel from "../components/ControlPanel";
@@ -24,6 +27,7 @@ import {
   spaceContainerKey,
   updateNoteInStore,
   setActiveNoteId,
+  resetForAccountChange as resetNotesForAccountChange,
 } from "../stores/noteStore";
 import "@fontsource-variable/inter/opsz.css";
 import "@fontsource-variable/caveat";
@@ -39,15 +43,25 @@ function WorkspaceBody({ binding }: { binding: RemoteWorkspace }) {
     />
   );
 }
-export async function mountWorkspace(binding: RemoteWorkspace) {
+
+export async function mountWorkspace(
+  binding: RemoteWorkspace,
+  container: HTMLElement = document.getElementById("root")!
+) {
   const context = binding.context;
   const policy = context.policy;
   usePolicyStore.setState({
+    deviceReady: true,
+    deviceManaged: false,
+    localOnly: false,
+    requireSignIn: false,
+    revision: 1,
+    appVersion: context.version,
     accountId: context.accountId,
     authGeneration: context.authGeneration,
     managed: policy?.managed === true,
     status: !context.accountId
-      ? "idle"
+      ? "unmanaged"
       : !policy?.success
         ? "error"
         : policy.managed
@@ -86,7 +100,7 @@ export async function mountWorkspace(binding: RemoteWorkspace) {
     }
   }
   binding.signal.throwIfAborted();
-  const root = createRoot(document.getElementById("root")!);
+  const root = createRoot(container);
   root.render(
     <React.StrictMode>
       <ErrorBoundary>
@@ -119,6 +133,10 @@ export async function mountWorkspace(binding: RemoteWorkspace) {
     ended = true;
     stop();
     clearBatchQueue();
+    resetChatForAccountChange();
+    resetNotesForAccountChange();
+    useWorkspaceStore.getState().resetForAccountChange();
+    useSkillsStore.setState({ skills: [], loaded: false, loadError: false });
     root.unmount();
     binding.signal.removeEventListener("abort", dispose);
   };

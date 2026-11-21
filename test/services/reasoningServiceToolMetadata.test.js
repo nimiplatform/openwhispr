@@ -101,7 +101,7 @@ test("a successful array tool output (search results) is forwarded as metadata",
   assert.deepEqual(toolResult.metadata, results);
 });
 
-test("a failed tool output yields no metadata and keeps the error as displayText", async (t) => {
+test("a failed tool output is marked failed, with no metadata and its error as displayText", async (t) => {
   const toolResult = await runToolMetadataScenario(
     t,
     "openwhispr-tool-metadata-error-test-",
@@ -114,6 +114,21 @@ test("a failed tool output yields no metadata and keeps the error as displayText
 
   assert.equal(toolResult.metadata, undefined);
   assert.deepEqual(JSON.parse(toolResult.displayText), { error: "Something failed" });
+  assert.equal(toolResult.isError, true);
+});
+
+test("a connector's failed result is still metadata, so its outcome reaches later turns", async (t) => {
+  // Connector results always succeed and carry their own `error` beside the status;
+  // only the registry's bare { error } wrapper means the tool itself failed.
+  const failed = { status: "failed", errorCode: "network", error: "Couldn't reach Slack" };
+  const toolResult = await runToolMetadataScenario(
+    t,
+    "openwhispr-tool-metadata-connector-failed-test-",
+    async () => ({ success: true, data: failed, displayText: "That didn't work." })
+  );
+
+  assert.deepEqual(toolResult.metadata, failed);
+  assert.equal(toolResult.isError, undefined, "the call ran; its outcome is in the metadata");
 });
 
 test("a successful string tool output yields no metadata", async (t) => {
@@ -129,6 +144,7 @@ test("a successful string tool output yields no metadata", async (t) => {
 
   assert.equal(toolResult.metadata, undefined);
   assert.equal(toolResult.displayText, "plain string result");
+  assert.equal(toolResult.isError, undefined);
 });
 
 test("a call the SDK rejects still settles, with its error as displayText", async (t) => {
@@ -146,6 +162,7 @@ test("a call the SDK rejects still settles, with its error as displayText", asyn
   assert.equal(executed, false);
   assert.equal(toolResult.callId, "call-test");
   assert.equal(toolResult.toolName, "ghost_tool");
-  assert.match(toolResult.displayText, /(?:Error|error): .*ghost_tool/);
+  assert.match(toolResult.displayText, /ghost_tool/);
   assert.equal(toolResult.metadata, undefined);
+  assert.equal(toolResult.isError, true);
 });

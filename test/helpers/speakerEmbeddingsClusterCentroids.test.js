@@ -191,3 +191,14 @@ test("a cancelled upload stops before extracting voices", async () => {
   );
   assert.equal(extracted.length, 0);
 });
+
+// A voice stored by an earlier embedding model has another length; comparing
+// the two would read past the shorter one's end.
+test("voices of different lengths are never similar", () => {
+  const current = { vector: Array(192).fill(1), spaceId: "declared-fixture-space" };
+  const legacy = { vector: Array(512).fill(1), spaceId: "declared-fixture-space" };
+
+  assert.equal(speakerEmbeddings.cosineSimilarity(current, legacy), null);
+  assert.equal(speakerEmbeddings.cosineSimilarity(legacy, current), null);
+  assert.ok(Math.abs(speakerEmbeddings.cosineSimilarity(current, current) - 1) < 1e-6);
+});

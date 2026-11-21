@@ -20,7 +20,8 @@ function section(from, to) {
 function harness({ native = true } = {}) {
   let now = 0,
     onChunk;
-  const buffers = [],
+  const ipc = {},
+    buffers = [],
     capturedAt = [],
     observed = [],
     echo = [],
@@ -40,6 +41,10 @@ function harness({ native = true } = {}) {
     recordChunk(audible);
   };
   const context = {
+    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
+    app: { getVersion: () => "1.11.1" },
+    productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
+    meetingConnectionOptions: null,
     require: (specifier) => {
       const imported = createRequire(ipcPath)(specifier);
       return specifier === "./meetingAudioTimeline"
@@ -47,6 +52,8 @@ function harness({ native = true } = {}) {
         : imported;
     },
     Buffer,
+    _audioFeaturePolicy: { failure: () => null, activeFailure: () => null },
+    appVersion: "1.12.0",
     path,
     Date: { now: () => now },
     performance: { now: () => now },
@@ -62,7 +69,10 @@ function harness({ native = true } = {}) {
     },
     meetingSystemAudioWatchdog: watchdog,
     meetingSystemAudioHandover: createHandover(),
-    meetingEchoLeakDetector: { recordSystemChunk: (buffer) => echo.push(buffer) },
+    meetingEchoLeakDetector: {
+      recordSystemChunk: (buffer) => echo.push(buffer),
+      isSystemSpeaking: () => false,
+    },
     meetingAecEnabled: true,
     flushPendingMeetingMicChunks() {},
     meetingSystemAudioHeard: false,
@@ -75,6 +85,10 @@ function harness({ native = true } = {}) {
       },
     },
     ...micGate,
+    MEETING_MIC_BLEED_LOOKBACK_MS: 0,
+    meetingMicStatsLogCount: 0,
+    MEETING_MIC_STATS_LOG_LIMIT: 0,
+    ipcMain: { on: (channel, handler) => (ipc[channel] = handler) },
     capture,
   };
   vm.createContext(context);
@@ -83,6 +97,8 @@ function harness({ native = true } = {}) {
     ${section("const dispatchMeetingAudioBuffer =", "const stopMeetingAec =")}
     ${section("const sendMeetingAudio =", "// The Windows helper reports capture_silent")}
     ${section("const startManagedMeetingSystemAudio =", "const fallBackToMicOnly =")}
+    globalThis.dispatchMicAudio = (buffer, capturedAt) =>
+      dispatchMeetingAudioBuffer(buffer, "mic", false, capturedAt);
     globalThis.startCapture = () => startManagedMeetingSystemAudio({ sender: {} }, capture, "warning");
   `,
     context
@@ -220,4 +236,15 @@ test("a long recovery uses bounded reusable silence rather than a gap-sized allo
   const silence = run.buffers.slice(1, -1);
   assert.ok(silence.every((buffer) => buffer.length <= 48000));
   assert.equal(new Set(silence.map((buffer) => buffer.buffer)).size, 1);
+});
+
+test("a meeting restriction drops native audio before transcription, speaker analysis or disk capture", async () => {
+  const h = harness();
+  await h.start();
+  h.context._audioFeaturePolicy.activeFailure = () => ({
+    code: "POLICY_MEETING_RECORDING_DISABLED",
+  });
+  h.chunk();
+  assert.equal(bytes(h.buffers), 0);
+  assert.equal(bytes(h.observed), 0);
 });

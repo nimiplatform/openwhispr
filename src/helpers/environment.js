@@ -3,6 +3,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const fsPromises = require("node:fs/promises");
 const { normalizeUiLanguage } = require("./i18nMain");
+
 const PERSISTED_KEYS = [
   "DICTATION_KEY",
   "VOICE_AGENT_KEY",
@@ -13,6 +14,7 @@ const PERSISTED_KEYS = [
   "PANEL_START_POSITION",
   "START_MINIMIZED",
   "UI_LANGUAGE",
+  "OPENWHISPR_LOG_LEVEL",
 ];
 const LOAD_KEYS = new Set([
   ...PERSISTED_KEYS,
@@ -31,10 +33,12 @@ const LOAD_KEYS = new Set([
   "VITE_DEV_SERVER_PORT",
 ]);
 let envWriteQueue = Promise.resolve();
+
 class EnvironmentManager {
   constructor() {
     this.loadEnvironmentVariables();
   }
+
   loadEnvironmentVariables() {
     const paths = [
       path.join(getAppDataDirectory(), ".env"),
@@ -55,6 +59,7 @@ class EnvironmentManager {
         if (error.code !== "ENOENT") throw error;
       }
   }
+
   _saveKey(key, value) {
     if (!PERSISTED_KEYS.includes(key)) throw new Error("Unsupported business setting");
     if (typeof value !== "string" || /[\r\n]/.test(value))
@@ -63,6 +68,7 @@ class EnvironmentManager {
     else delete process.env[key];
     return { success: true };
   }
+
   async saveAllKeysToEnvFile() {
     const envPath = path.join(getAppDataDirectory(), ".env");
     envWriteQueue = envWriteQueue
@@ -74,16 +80,17 @@ class EnvironmentManager {
         } catch (error) {
           if (error.code !== "ENOENT") throw error;
         }
+        const formatEnvValue = (val) => (/^[A-Za-z0-9_./+-]+$/.test(val) ? val : '"' + val + '"');
         const updated = new Set();
         const lines = content.split(/\r?\n/).map((line) => {
           const m = line.match(/^\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)\s*=/);
           if (!m || !PERSISTED_KEYS.includes(m[1])) return line;
           updated.add(m[1]);
-          return m[1] + "=" + '"' + (process.env[m[1]] || "") + '"';
+          return m[1] + "=" + formatEnvValue(process.env[m[1]] || "");
         });
         for (const key of PERSISTED_KEYS)
           if (!updated.has(key) && process.env[key])
-            lines.push(key + "=" + '"' + process.env[key] + '"');
+            lines.push(key + "=" + formatEnvValue(process.env[key]));
         await fsPromises.mkdir(path.dirname(envPath), { recursive: true });
         const temp = envPath + ".tmp";
         await fsPromises.writeFile(temp, lines.join("\n"), "utf8");
@@ -92,6 +99,21 @@ class EnvironmentManager {
     await envWriteQueue;
     return { success: true, path: envPath };
   }
+
+  async saveDebugLogging(enabled) {
+    const logLevel = enabled ? "debug" : "info";
+    const hadPrevious = Object.prototype.hasOwnProperty.call(process.env, "OPENWHISPR_LOG_LEVEL");
+    const previousValue = process.env.OPENWHISPR_LOG_LEVEL;
+    this._saveKey("OPENWHISPR_LOG_LEVEL", logLevel);
+    try {
+      return await this.saveAllKeysToEnvFile();
+    } catch (error) {
+      if (hadPrevious) process.env.OPENWHISPR_LOG_LEVEL = previousValue;
+      else delete process.env.OPENWHISPR_LOG_LEVEL;
+      throw error;
+    }
+  }
+
   async clearAllPersistedData() {
     for (const key of LOAD_KEYS) delete process.env[key];
     await Promise.all([
@@ -103,6 +125,7 @@ class EnvironmentManager {
     ]);
     return { success: true };
   }
+
   _getKey(envVarName) {
     return process.env[envVarName] || "";
   }
@@ -225,4 +248,5 @@ class EnvironmentManager {
     await fsPromises.rename(tmpPath, envPath);
   }
 }
+
 module.exports = EnvironmentManager;

@@ -100,7 +100,7 @@ test("a replacement microphone is bound into the same tap", async (t) => {
     _previewAudioContext: null,
     _batchPcmTap: { attach: (stream) => rebound.push(stream) },
     _cancelRequestedDuringMicRecovery: false,
-    _stopRequestedDuringMicRecovery: false,
+    _batchStopRequested: false,
     createBatchRecorder: (stream) => recorders.push(stream),
   });
 
@@ -292,24 +292,77 @@ test("renderer disposal cancels in-flight work and discards capture instead of s
   assert.equal(manager._processingCancellationGeneration, 1);
 });
 
-
-test("preview auto and Chinese UI language values match final transcription inputs", async t => {
-  const calls = []; globalThis.__nimiPreviewPort = async (command, input) => { calls.push({ command, input }); return { transcript: { text: "declared fixture" } }; };
-  t.after(() => { delete globalThis.__nimiPreviewPort; });
-  const { AudioManager, setSettings } = await loadWithSettings(t, { showTranscriptionPreview: true }, { "/services/nimiClient": "export const runNimiRequest = (...args) => globalThis.__nimiPreviewPort(...args);" });
-  for (const [selected, expected] of [["auto", ""], ["zh-CN", "zh"], ["zh-TW", "zh"]]) {
-    setSettings({ showTranscriptionPreview: true }); const events = []; const tap = { ...fakeTap(events, selected), capturedPcm: () => [] };
-    const manager = startingManager(AudioManager, { prepared: null, tap, events }); manager.getEffectiveSttLanguage = () => selected;
-    await manager.startRecording(); tap.onPcm(new Int16Array(32000)); await new Promise(resolve => setImmediate(resolve));
-    assert.equal(calls.at(-1).input.language, expected); manager.cleanupPreview({ dismiss: true }); manager.teardownSpeechGate();
+test("preview auto and Chinese UI language values match final transcription inputs", async (t) => {
+  const calls = [];
+  globalThis.__nimiPreviewPort = async (command, input) => {
+    calls.push({ command, input });
+    return { transcript: { text: "declared fixture" } };
+  };
+  t.after(() => {
+    delete globalThis.__nimiPreviewPort;
+  });
+  const { AudioManager, setSettings } = await loadWithSettings(
+    t,
+    { showTranscriptionPreview: true },
+    {
+      "/services/nimiClient":
+        "export const runNimiRequest = (...args) => globalThis.__nimiPreviewPort(...args);",
+    }
+  );
+  for (const [selected, expected] of [
+    ["auto", ""],
+    ["zh-CN", "zh"],
+    ["zh-TW", "zh"],
+  ]) {
+    setSettings({ showTranscriptionPreview: true });
+    const events = [];
+    const tap = { ...fakeTap(events, selected), capturedPcm: () => [] };
+    const manager = startingManager(AudioManager, { prepared: null, tap, events });
+    manager.getEffectiveSttLanguage = () => selected;
+    await manager.startRecording();
+    tap.onPcm(new Int16Array(32000));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls.at(-1).input.language, expected);
+    manager.cleanupPreview({ dismiss: true });
+    manager.teardownSpeechGate();
   }
 });
-test("preview error clears its old draft and reports nonfatal retirement while capture continues", async t => {
-  globalThis.__nimiPreviewPort = async () => { throw new Error("declared-platform-failure"); }; t.after(() => { delete globalThis.__nimiPreviewPort; });
-  const { AudioManager, window } = await loadWithSettings(t, { showTranscriptionPreview: true }, { "/services/nimiClient": "export const runNimiRequest = (...args) => globalThis.__nimiPreviewPort(...args);" });
-  const events = []; const tap = { ...fakeTap(events, "error"), capturedPcm: () => [] }; const manager = startingManager(AudioManager, { prepared: null, tap, events });
-  manager.getEffectiveSttLanguage = () => "auto"; let notice = 0, hidden = 0; manager.onPreviewUnavailable = () => { notice++; }; window.electronAPI.hideDictationPreview = () => { hidden++; };
-  await manager.startRecording(); tap.onPcm(new Int16Array(32000)); await new Promise(resolve => setImmediate(resolve));
-  assert.equal(manager.isRecording, true); assert.equal(manager._nimiPreview.closed, true); assert.equal(notice, 1); assert.equal(hidden, 1);
-  tap.onPcm(new Int16Array(32000)); assert.equal(notice, 1); manager.teardownSpeechGate();
+
+test("preview error clears its old draft and reports nonfatal retirement while capture continues", async (t) => {
+  globalThis.__nimiPreviewPort = async () => {
+    throw new Error("declared-platform-failure");
+  };
+  t.after(() => {
+    delete globalThis.__nimiPreviewPort;
+  });
+  const { AudioManager, window } = await loadWithSettings(
+    t,
+    { showTranscriptionPreview: true },
+    {
+      "/services/nimiClient":
+        "export const runNimiRequest = (...args) => globalThis.__nimiPreviewPort(...args);",
+    }
+  );
+  const events = [];
+  const tap = { ...fakeTap(events, "error"), capturedPcm: () => [] };
+  const manager = startingManager(AudioManager, { prepared: null, tap, events });
+  manager.getEffectiveSttLanguage = () => "auto";
+  let notice = 0,
+    hidden = 0;
+  manager.onPreviewUnavailable = () => {
+    notice++;
+  };
+  window.electronAPI.hideDictationPreview = () => {
+    hidden++;
+  };
+  await manager.startRecording();
+  tap.onPcm(new Int16Array(32000));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(manager.isRecording, true);
+  assert.equal(manager._nimiPreview.closed, true);
+  assert.equal(notice, 1);
+  assert.equal(hidden, 1);
+  tap.onPcm(new Int16Array(32000));
+  assert.equal(notice, 1);
+  manager.teardownSpeechGate();
 });

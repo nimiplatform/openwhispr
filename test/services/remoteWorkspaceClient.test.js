@@ -224,3 +224,27 @@ test("trusted iframe data reaches the installed SDK in its owner realm without c
   assert.throws(() => normalized.text.streamTurn(input), /retired view/);
   assert.equal(calls, 1, "old callbacks cannot reach a newer client");
 });
+
+test("workspaceStorage partitions OpenWhispr keys per namespace while preserving Nimi auth keys", async (t) => {
+  installBrowserGlobals(t);
+  const vite = await createRendererServer(t, { cachePrefix: "ow-storage-partition-" });
+  const { workspaceStorage } = await vite.ssrLoadModule("/remote/storage.ts");
+  const backing = window.localStorage;
+  backing.clear();
+  backing.setItem("nimi.auth.session", "keep-me");
+  const nsA = "a".repeat(64);
+  const nsB = "b".repeat(64);
+  const storageA = workspaceStorage(backing, nsA);
+  const storageB = workspaceStorage(backing, nsB);
+
+  storageA.setItem("uiTheme", "dark");
+  storageB.setItem("uiTheme", "light");
+  assert.equal(storageA.getItem("uiTheme"), "dark");
+  assert.equal(storageB.getItem("uiTheme"), "light");
+  assert.equal(storageA.getItem("nimi.auth.session"), "keep-me");
+
+  storageA.clear();
+  assert.equal(storageA.getItem("uiTheme"), null);
+  assert.equal(storageB.getItem("uiTheme"), "light");
+  assert.equal(backing.getItem("nimi.auth.session"), "keep-me");
+});

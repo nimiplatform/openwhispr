@@ -2,8 +2,6 @@ import NimiAISettings from "./settings/NimiAISettings";
 import { Button as NimiSetupButton } from "./ui/button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle } from "./icons";
-
 import UseCaseStep from "./onboarding/UseCaseStep";
 import { hasUseCaseIntent } from "./onboarding/useCases";
 import OnboardingShell, { OnboardingStepHeader } from "./onboarding/OnboardingShell";
@@ -13,8 +11,8 @@ import ShortcutSetupStep from "./onboarding/ShortcutSetupStep";
 import AssistantHotkeyPreview from "./onboarding/AssistantHotkeyPreview";
 import DemoStep from "./onboarding/DemoStep";
 import CalendarConnectionsStep from "./onboarding/CalendarConnectionsStep";
-
 import { AlertDialog } from "./ui/dialog";
+import { useToast } from "./ui/useToast";
 import { useAuth } from "../hooks/useAuth";
 import { usePermissions } from "../hooks/usePermissions";
 import { useClipboard } from "../hooks/useClipboard";
@@ -25,7 +23,6 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useHotkeyRegistration } from "../hooks/useHotkeyRegistration";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
 import { useWorkspace } from "../hooks/useWorkspace";
-
 import { usePolicyStore } from "../stores/policyStore";
 import { isAgentAllowed, isScreenContextAllowed } from "../stores/policyRules";
 import { useSettingsStore } from "../stores/settingsStore";
@@ -42,7 +39,6 @@ import { validateHotkeyForSlot } from "../utils/hotkeyValidation";
 import { getPlatform } from "../utils/platform";
 import { ACCESSIBILITY_SKIPPED_KEY, areRequiredPermissionsMet } from "../utils/permissions";
 import { cloudPost } from "../services/cloudApi";
-import { signOut } from "../lib/auth";
 import logger from "../utils/logger";
 import {
   COMPACT_STEPS,
@@ -50,13 +46,12 @@ import {
   getNotesFooterAction,
   getOnboardingProgress,
   getOnboardingRoute,
+  getOnboardingWindowMode,
   isSetupDecisionStep,
   reconcileStepWithRoute,
-  resetOnboardingProgress,
   resolveEnterpriseWorkspaceForOnboarding,
   shouldInitializeMacAccessibilityFeatures,
   shouldSkipOnboardingSetupChoice,
-  type OnboardingAuthDraft,
   type OnboardingResumeState,
   type OnboardingSetupMode,
 } from "./onboarding/flow";
@@ -66,13 +61,13 @@ import {
   requestMicrophoneForGuide,
   type GuidePermission,
 } from "./onboarding/permissionGuideController";
-
+import { discardPendingLocalSetup } from "./onboarding/pendingLocalModels";
 import { resolveAssistantDemoScenario } from "./onboarding/assistantDemoScenario";
 import { ActivationModeSelector } from "./ui/ActivationModeSelector";
 import LinuxPttSetupInfo from "./ui/LinuxPttSetupInfo";
 
 interface OnboardingFlowProps {
-  onComplete: (options?: { openSettings?: boolean }) => void;
+  onComplete: (options?: { openSettings?: boolean; setupMode?: OnboardingCompletionMode }) => void;
 }
 
 type OnboardingCompletionMode = Exclude<OnboardingSetupMode, null> | "managed";
@@ -98,6 +93,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const { isSignedIn } = useAuth();
   const agentAllowed = usePolicyStore(isAgentAllowed);
   const screenContextAllowed = usePolicyStore(isScreenContextAllowed);
+  const localOnly = usePolicyStore((state) => state.localOnly);
   const settings = useSettings();
   const settingsStore = useSettingsStore();
   const {
@@ -106,21 +102,16 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     goTo,
     goBack,
     setAuthPath,
-    setSetupMode,
-    setSelfHostedRequested,
     setScreenContextRequested,
     setPermissionGuide,
     clearSession,
   } = useOnboardingSession();
 
-  const handleLogout = useCallback(async () => {
-    await signOut();
-    resetOnboardingProgress(localStorage);
-    window.location.reload();
-  }, []);
-  // Set by Back on the permissions step: a signed-in user who asked to return to
-  // the auth step gets the welcome screen (where Log out lives), not auto-advance.
-  const [returnedToAuth, setReturnedToAuth] = useState(false);
+  useEffect(() => {
+    if (!localOnly || session.currentStepId !== "auth") return;
+    setAuthPath("guest");
+    goTo("permissions");
+  }, [localOnly, session.currentStepId, setAuthPath, goTo]);
 
   const { dictationHotkeyConfirmed, assistantHotkeyConfirmed } = session.resume;
   const [dictationHotkey, setDictationHotkey] = useState(() =>
@@ -141,9 +132,22 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const [recommendedDictationHotkey, setRecommendedDictationHotkey] = useState(getDefaultHotkey);
   const dictationDemoSuccess = session.resume.dictationDemoCompleted;
   const assistantDemoSuccess = session.resume.assistantDemoCompleted;
-  const [stageReady, setStageReady] = useState(false);
   const [isFinishing, setIsFinishing] = useState(false);
-  const [fatalError, setFatalError] = useState<string | null>(null);
+  const { toast, dismiss } = useToast();
+  const dismissRef = useRef(dismiss);
+  dismissRef.current = dismiss;
+  const fatalErrorToastRef = useRef<string | null>(null);
+  // An error stays up until the next attempt replaces or clears it.
+  const showFatalError = useCallback(
+    (message: string | null) => {
+      if (fatalErrorToastRef.current) dismissRef.current(fatalErrorToastRef.current);
+      fatalErrorToastRef.current = message
+        ? toast({ description: message, variant: "destructive", duration: 0 })
+        : null;
+    },
+    [toast]
+  );
+  useEffect(() => () => showFatalError(null), [showFatalError]);
   const [permissionAlert, setPermissionAlert] = useState<{
     title: string;
     description: string;
@@ -183,18 +187,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const setAssistantDemoSuccess = useCallback(
     (successful: boolean) => updateResumeFlag("assistantDemoCompleted", successful),
     [updateResumeFlag]
-  );
-  const updateAuthResumeState = useCallback(
-    (patch: Partial<OnboardingAuthDraft>) => {
-      setSession((current) => ({
-        ...current,
-        resume: {
-          ...current.resume,
-          auth: { ...current.resume.auth, ...patch },
-        },
-      }));
-    },
-    [setSession]
   );
 
   useClipboard((dialog) =>
@@ -327,6 +319,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   );
   const currentStepId = reconcileStepWithRoute(session.currentStepId, route);
   const compact = COMPACT_STEPS.has(currentStepId);
+  const windowMode = getOnboardingWindowMode(currentStepId);
   const setupDecisionPending =
     workspaceResolutionPending && isSetupDecisionStep(currentStepId, route);
   const notesFooterAction = getNotesFooterAction({ setupDecisionPending, hasConnectedCalendar });
@@ -469,18 +462,14 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   }, []);
 
   useEffect(() => {
-    void window.electronAPI?.setOnboardingWindowMode?.(compact ? "compact" : "expanded");
-  }, [compact]);
+    void window.electronAPI?.setOnboardingWindowMode?.(windowMode);
+  }, [windowMode]);
 
   useEffect(() => {
     if (platform === "darwin" && shouldInitializeMacAccessibilityFeatures(currentStepId)) {
       window.electronAPI?.markMacAccessibilityFeaturesReady?.();
     }
   }, [currentStepId, platform]);
-
-  useEffect(() => {
-    setStageReady(false);
-  }, [currentStepId]);
 
   // Track main's actual registration: the platform default may be unregistrable
   // (GNOME gsettings and X11 reject modifier-only combos like Control+Super), in
@@ -590,21 +579,30 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
 
   const finalizeOnboarding = useCallback(async () => {
     if (isFinishing) return;
-    setFatalError(null);
+    showFatalError(null);
     setIsFinishing(true);
     try {
+      await window.electronAPI?.markBundleMigrated?.();
+      await window.electronAPI?.setOnboardingWindowMode?.("restore");
+      discardPendingLocalSetup();
       syncUseCases();
-      if (!isSignedIn) localStorage.setItem("authenticationSkipped", "true");
+      if (!isSignedIn) {
+        localStorage.setItem("authenticationSkipped", "true");
+        localStorage.setItem("skipAuth", "true");
+      } else {
+        localStorage.setItem("authenticationSkipped", "false");
+        localStorage.setItem("skipAuth", "false");
+      }
       localStorage.setItem("onboardingCompleted", "true");
       clearSession();
       window.dispatchEvent(new Event("settings-changed"));
       onComplete();
     } catch (error) {
-      setFatalError(error instanceof Error ? error.message : String(error));
+      showFatalError(error instanceof Error ? error.message : String(error));
     } finally {
       setIsFinishing(false);
     }
-  }, [isFinishing, onComplete, syncUseCases, clearSession, isSignedIn]);
+  }, [isFinishing, onComplete, showFatalError, syncUseCases, clearSession, isSignedIn]);
 
   // Sessions saved on the old setup-choice step reconcile back to the last
   // guided step once an Enterprise workspace is confirmed. Finish them without
@@ -618,8 +616,8 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   }, [finalizeOnboarding, isFinishing, session.currentStepId, skipSetupChoiceForEnterprise]);
 
   const continueFromCurrentStep = useCallback(async () => {
-    // A banner from an earlier failed attempt must not outlive the retry.
-    setFatalError(null);
+    // An error from an earlier failed attempt must not outlive the retry.
+    showFatalError(null);
     if (setupDecisionPending) return;
     if (currentStepId === "permissions") {
       if (platform === "darwin" && !permissions.accessibilityPermissionGranted) {
@@ -634,7 +632,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     } else if (currentStepId === "dictation-hotkey") {
       const registered = await registerHotkey(withExtraDictationHotkeys(dictationHotkey));
       if (!registered) {
-        setFatalError(t("onboarding.hotkey.couldNotRegisterDescription"));
+        showFatalError(t("onboarding.hotkey.couldNotRegisterDescription"));
         return;
       }
       setDictationHotkeyConfirmed(true);
@@ -647,7 +645,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
           ])
         );
         if (!result.success) {
-          setFatalError(result.message || t("onboarding.rehaul.hotkey.inUse"));
+          showFatalError(result.message || t("onboarding.rehaul.hotkey.inUse"));
           return;
         }
       }
@@ -678,7 +676,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     setAccessibilitySkipped,
     setDictationHotkeyConfirmed,
     settings,
-    settingsStore,
+    showFatalError,
     syncUseCases,
     t,
     withExtraDictationHotkeys,
@@ -704,7 +702,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         return assistantDemoSuccess;
       case "notes":
         return notesFooterAction === "continue";
-
       default:
         return true;
     }
@@ -722,7 +719,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
             <NimiAISettings />
             <NimiSetupButton
               onClick={() => {
-                setAuthPath("guest");
+                setAuthPath(isSignedIn ? "account" : "guest");
                 goTo("permissions");
               }}
             >
@@ -747,14 +744,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
                   }
                 : undefined
             }
-            onBack={
-              session.history.length > 0
-                ? () => {
-                    setReturnedToAuth(true);
-                    goBack();
-                  }
-                : undefined
-            }
+            onBack={session.history.length > 0 ? goBack : undefined}
             onContinue={() => void continueFromCurrentStep()}
             onDeferMicrophone={() => goTo("dictation-hotkey")}
           />
@@ -1006,8 +996,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const inlineProviderStep =
     currentStepId === "byok-dictation" ||
     currentStepId === "byok-assistant" ||
-    currentStepId === "local-dictation" ||
-    currentStepId === "local-assistant";
+    currentStepId === "local-setup";
   // Choice/provider pages own their forward action. Hotkey/demo pages withhold
   // Continue until complete; Notes does the same until a calendar is connected.
   const showsContinue =
@@ -1037,6 +1026,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
             ? goBack
             : undefined
         }
+        // Back while Proceed finishes would leave a step that has already been
+        // committed (local setup's downloads cancel as it unmounts).
+        backDisabled={isFinishing}
         onContinue={showsContinue ? () => void continueFromCurrentStep() : undefined}
         // Demos are optional practice, and calendar connections on Notes are
         // optional setup. Both advance through the same persisted route.
@@ -1054,15 +1046,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         // commit, this branch also has demo Skip, so Back stays icon-only there.
         showBackLabel={!showsContinue && !showsSkip}
       >
-        {fatalError && (
-          <div
-            role="alert"
-            className="fixed left-1/2 top-14 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-destructive/20 bg-card px-4 py-2 text-sm text-destructive shadow-lg"
-          >
-            <AlertCircle className="size-4" />
-            {fatalError}
-          </div>
-        )}
         {renderStep()}
       </OnboardingShell>
 

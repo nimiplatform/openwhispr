@@ -103,7 +103,7 @@ app.whenReady().then(() => {
     appId: "ai.nimi.openwhispr",
     allowedRendererUrls: [
       rendererUrl,
-      ...["panel", "meeting-notification", "agent-dictation-pill", "permission-guide"].map(
+      ...["panel", "meeting-notification", "agent", "agent-dictation-pill", "permission-guide"].map(
         (name) => `${rendererUrl}?${name}=true`
       ),
     ],

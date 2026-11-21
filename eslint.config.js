@@ -5,14 +5,18 @@ module.exports = [
   {
     ignores: [
       "dist/**",
+      "dist-web/**",
+      "dist-mobile/**",
       "dist-electron/**",
-      ".nimi/local/**",
+      "android/**",
+      ".nimi/**",
       "node_modules/**",
       "src/dist/**",
       "*.min.js",
       "build/**",
       "openwhispr-mobile/**", // mobile has its own ESLint configuration
       "src/**", // src has its own config
+      "model-registry/compat/**", // frozen copies of released catalog readers
     ],
   },
   // Node source files; the supervised Host and build scripts use ESM below.
@@ -38,6 +42,7 @@ module.exports = [
       "no-constant-condition": ["error", { checkLoops: false }],
       "no-control-regex": "off",
       "no-useless-catch": "off",
+      "preserve-caught-error": "off",
       "no-async-promise-executor": "off",
       "prefer-const": "off",
       "no-var": "off",
@@ -46,5 +51,10 @@ module.exports = [
   {
     files: ["**/*.mjs"],
     languageOptions: { ecmaVersion: "latest", sourceType: "module" },
+  },
+  // The catalog reader's selection helper is an ES module shared with the renderer.
+  {
+    files: ["model-registry/lib/registrySelection.js"],
+    languageOptions: { sourceType: "module" },
   },
 ];

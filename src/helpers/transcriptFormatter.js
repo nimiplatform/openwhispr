@@ -5,6 +5,7 @@ const {
   listTranscriptSources,
   selectTranscriptSource,
 } = require("../utils/transcriptMedia.mjs");
+const { isSpeakerLocked } = require("./speakerAssignmentPolicy");
 
 function sourceLabel(source) {
   if (source.kind === "original") return i18nMain.t("nimi.originalSource");
@@ -19,15 +20,26 @@ function sourceLabel(source) {
     .join(" · ");
 }
 
-function resolveSpeaker(seg, speakerMappings) {
-  if (seg.speakerName && !seg.speakerIsPlaceholder) return seg.speakerName;
-  if (seg.speaker && speakerMappings[seg.speaker]) return speakerMappings[seg.speaker];
-  if (seg.speaker === "you") return i18nMain.t("transcript.speaker.you");
+function resolveSpeaker(seg, speakerMappings, recorderLabel) {
+  // Appended recordings keep their own identity; the export label fills legacy segments.
+  const recorderName = seg.recorderName || recorderLabel;
+  const mappedName =
+    seg.speaker && !(seg.speaker === "you" && seg.recorderName)
+      ? speakerMappings[seg.speaker]
+      : undefined;
+  if (mappedName && !(seg.speakerName && isSpeakerLocked(seg))) return mappedName;
+  if (seg.speakerName && !seg.speakerIsPlaceholder) {
+    const name = seg.speakerName.trim().toLowerCase();
+    const isSelfName =
+      name === "you" || name === i18nMain.t("transcript.speaker.you").toLowerCase();
+    return isSelfName && recorderName ? recorderName : seg.speakerName;
+  }
+  if (seg.speaker === "you") return recorderName || i18nMain.t("transcript.speaker.you");
   if (seg.speaker) {
     const num = parseInt(seg.speaker.replace("speaker_", ""), 10);
     if (!isNaN(num)) return i18nMain.t("notes.speaker.label", { n: num + 1 });
   }
-  if (seg.source === "mic") return i18nMain.t("transcript.speaker.you");
+  if (seg.source === "mic") return recorderName || i18nMain.t("transcript.speaker.you");
   if (seg.source === "system") return i18nMain.t("transcript.speaker.others");
   return i18nMain.t("notes.speaker.unknown");
 }
@@ -37,7 +49,13 @@ function resolveSpeaker(seg, speakerMappings) {
 // otherwise absorb the un-named one beside it.
 function speakerKey(seg) {
   const named = seg.speakerName && !seg.speakerIsPlaceholder ? seg.speakerName : "";
-  return [seg.speaker || "", named, seg.speaker ? "" : seg.source || ""].join("\u0000");
+  return [
+    seg.speaker || "",
+    named,
+    seg.speaker ? "" : seg.source || "",
+    seg.recorderName || "",
+    isSpeakerLocked(seg),
+  ].join("\u0000");
 }
 
 function parseNoteDate(createdAt) {
@@ -148,7 +166,7 @@ function readableSegments(segments, note) {
   const normalized = normalizeSegmentTimestamps(segments, note);
   const merged = mergeSegments(normalized);
   const original = normalized.filter((segment) => !segment.source);
-  const raw = note.source_media?.chunks?.map((chunk) => chunk.transcript.text).join("\n");
+  const raw = note?.source_media?.chunks?.map((chunk) => chunk.transcript.text).join("\n");
   if (
     !raw ||
     !original.length ||
@@ -168,6 +186,18 @@ function readableSegments(segments, note) {
     },
     ...merged.filter((segment) => segment.source),
   ];
+}
+
+// An upload whose provider returned no segments stores its text as segments
+// with no timing, speaker or source: a "00:00:00" or "Unknown speaker" heading
+// on them would be invented.
+function isUntimed(segments) {
+  return (
+    segments.length > 0 &&
+    segments.every(
+      (seg) => seg.timestamp == null && !seg.speaker && !seg.speakerName && !seg.source
+    )
+  );
 }
 
 function formatTimestamp(seconds) {
@@ -206,7 +236,7 @@ function extractMetadata(note) {
   return { title, dateStr, participants };
 }
 
-function formatTxt(note, segments, speakerMappings) {
+function formatTxt(note, segments, speakerMappings, { recorderLabel } = {}) {
   const merged = readableSegments(segments, note);
   const { title, dateStr, participants } = extractMetadata(note);
 
@@ -214,32 +244,60 @@ function formatTxt(note, segments, speakerMappings) {
   if (participants.length)
     lines.push(`${i18nMain.t("notes.editor.participants")}: ${participants.join(", ")}`);
   lines.push("", "──────────────────────────────────", "");
+  const untimed = isUntimed(segments);
   let previousMedia;
   for (const seg of merged) {
     if (seg.media?.key !== previousMedia) {
       if (seg.media) lines.push(sourceLabel(seg.media), "");
       previousMedia = seg.media?.key;
     }
-    lines.push(`[${formatTimestamp(seg.timestamp)}] ${resolveSpeaker(seg, speakerMappings)}:`);
+    if (!untimed) {
+      lines.push(
+        `[${formatTimestamp(seg.timestamp)}] ${resolveSpeaker(seg, speakerMappings, recorderLabel)}:`
+      );
+    }
     lines.push(seg.text);
     lines.push("");
   }
   return lines.join("\n");
 }
 
-function formatSrt(segments, speakerMappings, note = {}, selection) {
+function formatSrt(segments, speakerMappings, note = {}, selectionOrOptions) {
+  const isSelection =
+    selectionOrOptions &&
+    typeof selectionOrOptions === "object" &&
+    ("type" in selectionOrOptions || "sessionId" in selectionOrOptions);
+  const selection = isSelection ? selectionOrOptions : undefined;
+  const recorderLabel = selectionOrOptions?.recorderLabel;
+
   if (selection) segments = selectTranscriptSource(segments, note.source_media, selection).segments;
   if (
     note.source_media?.recordings?.length &&
     listTranscriptSources(segments, note.source_media).length > 1
   )
     throw new Error("Choose one media source for subtitle export");
-  const measured = segments.every(
-    (seg) => typeof seg.endTimestamp === "number" && Number.isFinite(seg.endTimestamp)
-  );
-  if (!measured) throw new Error("Subtitle export requires actual alignment end times");
+
+  const untimed = isUntimed(segments);
+  const hasUnmeasuredOriginal =
+    !untimed &&
+    segments.some(
+      (seg) =>
+        !seg.source &&
+        !seg.speaker &&
+        !seg.speakerName &&
+        !(typeof seg.endTimestamp === "number" && Number.isFinite(seg.endTimestamp))
+    );
+  if (hasUnmeasuredOriginal)
+    throw new Error("Subtitle export requires actual alignment end times");
+
+  const allMeasured =
+    !untimed &&
+    segments.length > 0 &&
+    segments.every((seg) => typeof seg.endTimestamp === "number" && Number.isFinite(seg.endTimestamp));
+
   const normalized = normalizeSegmentTimestamps(segments, note);
   if (
+    allMeasured &&
     normalized.some(
       (seg) =>
         !Number.isFinite(seg.timestamp) ||
@@ -249,38 +307,54 @@ function formatSrt(segments, speakerMappings, note = {}, selection) {
     )
   )
     throw new Error("Subtitle export requires an actual source-local alignment clock");
-  const merged = mergeSegments(normalized, { seconds: 6, characters: 64 });
+
+  const merged = mergeSegments(normalized, allMeasured ? { seconds: 6, characters: 64 } : {});
   // Upload transcripts carry no speaker identity at all; prefixing every cue
   // with "Unknown Speaker:" would defeat the subtitle use case. Meeting
   // segments always serialize a source, so they keep their labels.
   const hasSpeakerIdentity = merged.some((seg) => seg.speaker || seg.speakerName || seg.source);
+  // Untimed text has one cue at 0; it spans the recording when its length is known.
+  const lastEnd =
+    untimed && note.audio_duration_seconds > 0 ? note.audio_duration_seconds : null;
   const entries = [];
   for (let i = 0; i < merged.length; i++) {
     const seg = merged[i];
-    const nextTs = seg.endTimestamp;
+    const nextTs =
+      typeof seg.endTimestamp === "number" && Number.isFinite(seg.endTimestamp) && allMeasured
+        ? seg.endTimestamp
+        : i + 1 < merged.length
+          ? merged[i + 1].timestamp
+          : (lastEnd ?? (seg.endTimestamp ?? seg.timestamp) + 3);
     entries.push(`${i + 1}`);
     entries.push(`${formatSrtTimestamp(seg.timestamp)} --> ${formatSrtTimestamp(nextTs)}`);
     const text = hasSpeakerIdentity
-      ? `${resolveSpeaker(seg, speakerMappings)}: ${seg.text}`
+      ? `${resolveSpeaker(seg, speakerMappings, recorderLabel)}: ${seg.text}`
       : seg.text;
-    const points = Array.from(text);
-    const lines = [];
-    for (let start = 0; start < points.length; start += 64)
-      lines.push(points.slice(start, start + 64).join(""));
-    entries.push(lines.join("\n"));
+    if (allMeasured) {
+      const points = Array.from(text);
+      const lines = [];
+      for (let start = 0; start < points.length; start += 64)
+        lines.push(points.slice(start, start + 64).join(""));
+      entries.push(lines.join("\n"));
+    } else {
+      entries.push(text);
+    }
     entries.push("");
   }
   return entries.join("\n");
 }
 
-function formatJson(note, segments, speakerMappings) {
+function formatJson(note, segments, speakerMappings, { recorderLabel } = {}) {
   const merged = readableSegments(segments, note);
   const { title, dateStr } = extractMetadata(note);
 
+  const untimed = isUntimed(segments);
   const speakersSet = new Set();
-  for (const seg of merged) {
-    if (seg.speaker || (seg.speakerName && !seg.speakerIsPlaceholder))
-      speakersSet.add(resolveSpeaker(seg, speakerMappings));
+  if (!untimed) {
+    for (const seg of merged) {
+      if (seg.speaker || seg.source || (seg.speakerName && !seg.speakerIsPlaceholder))
+        speakersSet.add(resolveSpeaker(seg, speakerMappings, recorderLabel));
+    }
   }
   const lastSeg = merged[merged.length - 1];
   const sources = listTranscriptSources(segments, note.source_media);
@@ -294,10 +368,12 @@ function formatJson(note, segments, speakerMappings) {
         ...(multi ? { timestamp_unit: "seconds", timestamp_basis: "media-relative" } : {}),
         duration_seconds: multi
           ? null
-          : typeof note.audio_duration_seconds === "number"
-            ? note.audio_duration_seconds
-            : (lastSeg?.endTimestamp ?? null),
-        speaker_count: speakersSet.size || null,
+          : untimed && note.audio_duration_seconds > 0
+            ? Math.round(note.audio_duration_seconds)
+            : typeof note.audio_duration_seconds === "number"
+              ? note.audio_duration_seconds
+              : (lastSeg?.endTimestamp ?? null),
+        speaker_count: untimed ? 0 : speakersSet.size || null,
         segment_count: merged.length,
       },
       speakers: [...speakersSet],
@@ -322,7 +398,7 @@ function formatJson(note, segments, speakerMappings) {
           }
         : {}),
       segments: merged.map((seg) => ({
-        speaker: resolveSpeaker(seg, speakerMappings),
+        speaker: untimed ? null : resolveSpeaker(seg, speakerMappings, recorderLabel),
         timestamp: seg.timestamp,
         endTimestamp: seg.endTimestamp,
         text: seg.text,
@@ -334,7 +410,7 @@ function formatJson(note, segments, speakerMappings) {
   );
 }
 
-function formatMd(note, segments, speakerMappings) {
+function formatMd(note, segments, speakerMappings, { recorderLabel } = {}) {
   const merged = readableSegments(segments, note);
   const { title, dateStr, participants } = extractMetadata(note);
 
@@ -342,13 +418,18 @@ function formatMd(note, segments, speakerMappings) {
   if (participants.length)
     lines.push(`**${i18nMain.t("notes.editor.participants")}:** ${participants.join(", ")}`);
   lines.push("", "---", "");
+  const untimed = isUntimed(segments);
   let previousMedia;
   for (const seg of merged) {
     if (seg.media?.key !== previousMedia) {
       if (seg.media) lines.push(`## ${sourceLabel(seg.media)}`, "");
       previousMedia = seg.media?.key;
     }
-    lines.push(`**${resolveSpeaker(seg, speakerMappings)}** \`${formatTimestamp(seg.timestamp)}\``);
+    if (!untimed) {
+      lines.push(
+        `**${resolveSpeaker(seg, speakerMappings, recorderLabel)}** \`${formatTimestamp(seg.timestamp)}\``
+      );
+    }
     lines.push(`${seg.text}`, "");
   }
   return lines.join("\n");

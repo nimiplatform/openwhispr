@@ -1,11 +1,50 @@
 import { runNimiRequest } from "./nimiClient";
 import type { DiarizationSettings } from "./fileTranscription";
+import type { NoteItem } from "../types/electron";
 
 export interface UploadSegment {
   text: string;
   start: number;
   end?: number;
   speaker?: string;
+}
+
+// Serializes timing segments into the note.transcript JSON format used by the
+// meeting path (epoch-ms base + speaker_0, speaker_1, ... ids).
+export function buildUploadTranscript(
+  segments?: UploadSegment[] | null,
+  anchorMs: number = Date.now()
+): string | undefined {
+  const spoken = segments?.filter((seg) => seg.text?.trim()) ?? [];
+  if (!spoken.length || spoken.some((seg) => !Number.isFinite(seg.start))) return undefined;
+  const speakerIds = new Map<string, string>();
+  const stored = spoken.map((seg) => {
+    if (seg.speaker && !speakerIds.has(seg.speaker)) {
+      speakerIds.set(seg.speaker, `speaker_${speakerIds.size}`);
+    }
+    return {
+      text: seg.text.trim(),
+      timestamp: anchorMs + seg.start * 1000,
+      ...(seg.speaker ? { speaker: speakerIds.get(seg.speaker) } : {}),
+    };
+  });
+  return JSON.stringify(stored);
+}
+
+export function buildUploadNoteMetadata(
+  diarization: DiarizationSettings,
+  durationSeconds?: number | null,
+  segments?: UploadSegment[] | null,
+  anchorMs?: number
+) {
+  return {
+    transcript: buildUploadTranscript(segments, anchorMs),
+    noteUpdates: diarization.enabled ? { diarization_enabled: 1 } : null,
+    audioDurationSeconds:
+      typeof durationSeconds === "number" && Number.isFinite(durationSeconds) && durationSeconds > 0
+        ? durationSeconds
+        : null,
+  };
 }
 
 interface SaveUploadNoteParams {
@@ -23,12 +62,8 @@ interface SaveUploadNoteParams {
 // The Host commits its captured transcription and timing under this request identity.
 export async function saveUploadNote({
   title,
-  text,
   sourceName,
   folderId,
-  diarization,
-  durationSeconds,
-  segments,
   requestId,
   signal,
 }: SaveUploadNoteParams) {
@@ -36,7 +71,7 @@ export async function saveUploadNote({
   if (!requestId) throw new Error("Upload work identity is missing");
   const result = await runNimiRequest<{
     success: boolean;
-    note?: import("../types/electron").NoteItem;
+    note?: NoteItem;
   }>(
     "openwhispr.upload.commit-note",
     {

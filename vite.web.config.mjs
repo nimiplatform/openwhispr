@@ -29,12 +29,12 @@ export const remoteRendererConfig = (
         name: "openwhispr-remote-entry",
         transformIndexHtml: {
           order: "pre",
-          handler: (html, page) =>
-            page.filename?.endsWith("workspace.html")
-              ? html
-              : html
-                  .replace('src="/main.jsx"', `src="${entry}"`)
-                  .replace("initial-scale=1.0", "initial-scale=1.0, viewport-fit=cover"),
+          handler: (html) =>
+            html
+              .replace('<html lang="en">', '<html lang="en" data-openwhispr-workspace>')
+              .replace("img-src 'self' data:", "img-src 'self' blob: data:")
+              .replace('src="/main.jsx"', `src="${entry}"`)
+              .replace("initial-scale=1.0", "initial-scale=1.0, viewport-fit=cover"),
         },
       },
     ],
@@ -44,7 +44,6 @@ export const remoteRendererConfig = (
       rollupOptions: {
         input: {
           index: path.join(root, "src/index.html"),
-          workspace: path.join(root, "src/workspace.html"),
         },
       },
     },
@@ -56,6 +55,7 @@ export default defineConfig((context) =>
       root,
       env: { ...loadEnv(context.mode, root, ""), ...process.env },
       serve: context.command === "serve",
+      release: context.mode === "web-release",
     })
   )
 );

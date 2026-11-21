@@ -9,7 +9,7 @@ let state = { token: null, generation: 0 };
 const loader = Module._load;
 Module._load = function (name, parent, main) {
   if (name === "electron")
-    return { app: { getPath: () => process.cwd(), isReady: () => false, isPackaged: false } };
+    return { app: { getPath: () => os.tmpdir(), isReady: () => false, isPackaged: false } };
   if (name === "./tokenStore")
     return {
       getState: () => ({ ...state }),

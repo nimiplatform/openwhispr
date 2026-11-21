@@ -3,16 +3,27 @@ import { NIMI_USER_CANCEL } from "../services/nimiRequest";
 import { create } from "zustand";
 import i18n from "../i18n";
 import { transcribeFileWithSpeakers } from "../services/fileTranscription";
-import type { FileTranscriptionConfig, DiarizationSettings } from "../services/fileTranscription";
-import { DOWNLOAD_ERROR_KEYS, transcriptionErrorKey } from "../components/notes/shared";
+import type {
+  FileTranscriptionConfig,
+  DiarizationSettings,
+  TranscriptionFile,
+} from "../services/fileTranscription";
+import {
+  DOWNLOAD_ERROR_KEYS,
+  isUploadPolicyRefusal,
+  transcriptionErrorKey,
+  uploadRestrictionKey,
+} from "../components/notes/shared";
 import { saveUploadNote, uploadTitleFallback } from "../services/uploadNotes";
-import { getSettings } from "./settingsStore";
-import { isNimiBusinessAIAllowed } from "./policyRules";
+import {
+  isAudioFeatureAllowed,
+  isAudioFeatureDenied,
+  isNimiBusinessAIAllowed,
+} from "./policyRules";
 import { usePolicyStore } from "./policyStore";
 import { describeProviderError } from "../utils/describeProviderError";
 import { workspace, isRemoteWorkspace } from "../remote/context";
 import { downloadAudio, releaseAudioSource } from "../services/audioSource";
-import type { TranscriptionFile } from "../services/fileTranscription";
 
 export type QueueItemStatus = "queued" | "downloading" | "transcribing" | "done" | "error";
 
@@ -34,6 +45,9 @@ export interface QueueItem {
   speakerMatchingWarning?: boolean;
   noteId?: number;
   tempSource?: TranscriptionFile;
+  tempPath?: string;
+  // Stopped by org policy, showing why in `error`; the next run retries it.
+  stoppedByPolicy?: boolean;
 }
 
 export interface TranscribeOptions {
@@ -55,14 +69,13 @@ export const useBatchQueueStore = create<BatchQueueStoreState>()(() => ({
   isProcessing: false,
 }));
 
-// Bumping the run id soft-cancels the drain loop; cloud and local uploads
-// additionally get a true backend abort via cancel-upload-transcription
-// (BYOK providers' in-flight IPC still can't be aborted). Either way the
-// orphaned run's late results are discarded on arrival while the UI unlocks
-// immediately.
+// Bumping the run id soft-cancels the drain loop; active uploads additionally
+// get a true backend abort via Nimi request cancellation. The orphaned run's
+// late results are discarded on arrival while the UI unlocks immediately.
 let runId = 0;
 let activeUploadRequestId: string | null = null;
 let activeUploadController: AbortController | null = null;
+let activeUploadProgressCleanup: (() => void) | undefined;
 
 function updateQueue(updater: (prev: QueueItem[]) => QueueItem[]) {
   useBatchQueueStore.setState((s) => ({ queue: updater(s.queue) }));
@@ -110,17 +123,24 @@ function releaseItem(item: QueueItem) {
     }
   }
 }
+
 export function removeQueueItem(id: string) {
-  const item = useBatchQueueStore.getState().queue.find((item) => item.id === id);
+  const item = useBatchQueueStore.getState().queue.find((entry) => entry.id === id);
   if (item) releaseItem(item);
-  updateQueue((prev) => prev.filter((item) => item.id !== id));
+  updateQueue((prev) => prev.filter((entry) => entry.id !== id));
 }
 
-export function cancelBatch() {
+function abortRun() {
   runId++;
+  activeUploadProgressCleanup?.();
+  activeUploadProgressCleanup = undefined;
   activeUploadController?.abort(NIMI_USER_CANCEL);
   activeUploadRequestId = null;
   window.electronAPI.cancelUrlDownload();
+}
+
+export function cancelBatch() {
+  abortRun();
   useBatchQueueStore.setState((s) => ({
     isProcessing: false,
     queue: s.queue.map((item) =>
@@ -134,6 +154,8 @@ export function cancelBatch() {
 export function clearBatchQueue() {
   for (const item of useBatchQueueStore.getState().queue) releaseItem(item);
   runId++;
+  activeUploadProgressCleanup?.();
+  activeUploadProgressCleanup = undefined;
   activeUploadController?.abort(NIMI_USER_CANCEL);
   useBatchQueueStore.setState({ queue: [], isProcessing: false });
 }
@@ -147,16 +169,35 @@ export function processBatchQueue(
   diarization: DiarizationSettings
 ): void {
   if (useBatchQueueStore.getState().isProcessing) return;
-  if (!isNimiBusinessAIAllowed(usePolicyStore.getState())) return;
+  const policyState = usePolicyStore.getState();
+  if (!isAudioFeatureAllowed(policyState, "upload") || !isNimiBusinessAIAllowed(policyState)) {
+    return;
+  }
   const run = ++runId;
   const view = isRemoteWorkspace ? workspace() : undefined;
-  useBatchQueueStore.setState({ isProcessing: true });
+  useBatchQueueStore.setState((s) => ({
+    isProcessing: true,
+    queue: s.queue.map((item) =>
+      item.stoppedByPolicy
+        ? { ...item, status: "queued", progress: 0, error: undefined, stoppedByPolicy: undefined }
+        : item
+    ),
+  }));
 
   const transcription = { ...transcribeOpts.transcription };
   // Run-scoped writer: a cancelled run's late IPC results must not touch items.
   const updateItem = (id: string, updates: Partial<QueueItem>) => {
     if (run !== runId) return;
     updateQueue((prev) => prev.map((item) => (item.id === id ? { ...item, ...updates } : item)));
+  };
+
+  // A policy refusal would meet every later item too, so it ends the run and
+  // leaves the rest queued for when policy allows uploads again.
+  let refusedByPolicy = false;
+  const failItem = (id: string, error: string, failure: unknown) => {
+    const byPolicy = isUploadPolicyRefusal(failure);
+    if (byPolicy) refusedByPolicy = true;
+    updateItem(id, { status: "error", error, ...(byPolicy ? { stoppedByPolicy: true } : {}) });
   };
 
   const processItem = async (item: QueueItem) => {
@@ -190,7 +231,7 @@ export function processBatchQueue(
               fail.code === "DOWNLOAD_CANCELLED"
                 ? "batchCancelled"
                 : DOWNLOAD_ERROR_KEYS[fail.code || ""];
-            updateItem(item.id, { status: "error", error: key || fail.error });
+            failItem(item.id, key || fail.error, fail);
             return;
           }
           source = res.source;
@@ -222,21 +263,33 @@ export function processBatchQueue(
 
       activeUploadRequestId = requestId;
       activeUploadController = controller;
+      const cleanupTranscriptionProgress = window.electronAPI.onUploadTranscriptionProgress?.(
+        ({ chunksCompleted, chunksTotal }) => {
+          if (chunksTotal > 0)
+            updateItem(item.id, { progress: (chunksCompleted / chunksTotal) * 90 });
+        }
+      );
+      activeUploadProgressCleanup = cleanupTranscriptionProgress;
+
       const transcriptionResult = await transcribeFileWithSpeakers(
         source,
         transcription,
         diarization,
         durationSeconds,
-        { requestId, timestamps: true, signal: controller.signal }
-      );
+        { requestId, timestamps: true, signal: controller.signal, isCancelled: () => run !== runId }
+      ).finally(() => {
+        cleanupTranscriptionProgress?.();
+        if (activeUploadProgressCleanup === cleanupTranscriptionProgress)
+          activeUploadProgressCleanup = undefined;
+        if (activeUploadRequestId === requestId) activeUploadRequestId = null;
+      });
 
       if (run !== runId) return;
 
       if (!transcriptionResult.success || !transcriptionResult.text) {
-        updateItem(item.id, {
-          status: "error",
-          error:
-            transcriptionErrorKey(transcriptionResult) ||
+        failItem(
+          item.id,
+          transcriptionErrorKey(transcriptionResult) ||
             (transcriptionResult.messageKey
               ? describeProviderError(
                   { ...transcriptionResult, message: transcriptionResult.error },
@@ -245,7 +298,8 @@ export function processBatchQueue(
               : undefined) ||
             transcriptionResult.error ||
             "batchTranscriptionFailed",
-        });
+          transcriptionResult
+        );
         return;
       }
 
@@ -288,7 +342,7 @@ export function processBatchQueue(
         updateItem(item.id, { status: "error", error: "batchSaveFailed" });
       }
     } catch (err) {
-      if ((err as { audioCancellationFailed?: boolean })?.audioCancellationFailed && run !== runId)
+      if ((err as { audioCancellationFailed?: boolean })?.audioCancellationFailed && run !== runId) {
         updateQueue((queue) =>
           queue.map((entry) =>
             entry.id === item.id
@@ -296,11 +350,15 @@ export function processBatchQueue(
               : entry
           )
         );
-      updateItem(item.id, {
-        status: "error",
-        error:
-          transcriptionErrorKey(err) || (err instanceof Error ? err.message : "batchUnknownError"),
-      });
+      }
+      failItem(
+        item.id,
+        transcriptionErrorKey(err) ||
+          (err instanceof Error
+            ? describeProviderError(err, i18n.t).description || err.message
+            : "batchUnknownError"),
+        err
+      );
     } finally {
       view?.signal.removeEventListener("abort", retire);
       void invokeNimiBusiness("openwhispr.ai.detach", { requestId }).catch(() => {});
@@ -321,6 +379,7 @@ export function processBatchQueue(
     let next: QueueItem | undefined;
     while (
       run === runId &&
+      !refusedByPolicy &&
       (next = useBatchQueueStore
         .getState()
         .queue.find((i) => i.status === "queued" && !processed.has(i.id)))
@@ -334,6 +393,25 @@ export function processBatchQueue(
   })();
 }
 
+// A settled verdict refusing uploads stops the run: the item in flight shows the same
+// reason as the page banner, and Transcribe retries it with the rest once allowed.
+usePolicyStore.subscribe((policy) => {
+  if (!useBatchQueueStore.getState().isProcessing) return;
+  const businessPolicyDenied =
+    (policy.status === "managed" || policy.status === "error") && !isNimiBusinessAIAllowed(policy);
+  if (!isAudioFeatureDenied(policy, "upload") && !businessPolicyDenied) return;
+  abortRun();
+  const error = i18n.t(uploadRestrictionKey(policy));
+  useBatchQueueStore.setState((s) => ({
+    isProcessing: false,
+    queue: s.queue.map((item) =>
+      item.status === "downloading" || item.status === "transcribing"
+        ? { ...item, status: "error" as const, error, stoppedByPolicy: true }
+        : item
+    ),
+  }));
+});
+
 // Same composed shape the queue UI consumed when this lived in a hook.
 export function useBatchQueue() {
   const { queue, isProcessing } = useBatchQueueStore();
@@ -345,6 +423,8 @@ export function useBatchQueue() {
     completedCount: queue.filter((i) => i.status === "done").length,
     failedCount: queue.filter((i) => i.status === "error").length,
     totalCount: queue.length,
+    // Queued items, or ones a policy stopped, that Transcribe would run.
+    hasPending: queue.some((i) => i.status === "queued" || i.stoppedByPolicy),
     addFiles,
     addUrls,
     removeItem: removeQueueItem,

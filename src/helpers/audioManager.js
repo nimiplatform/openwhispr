@@ -31,7 +31,11 @@ import { PcmTap } from "./pcmTap";
 import { PCM_WORKLET_SOURCE } from "./pcmWorklet";
 import { ActiveMicRecoveryController } from "./activeMicRecovery";
 import { followsSystemDefaultMic } from "./micSelectionRecovery";
-import { isCacheableMicrophoneResolution, resolvePreferredMicrophone } from "./microphoneSelection";
+import {
+  isCacheableMicrophoneResolution,
+  resolvePreferredMicrophone,
+  TRANSCRIPTION_AUDIO_CONSTRAINTS,
+} from "./microphoneSelection";
 import { isStaleDeviceError } from "./staleMicDevice";
 import { shouldSaveDiscardedRecording } from "./discardedRecording";
 import { countSpokenWords, localDateKey, resolveAnalyticsMode } from "./analytics";
@@ -54,32 +58,68 @@ import { detectAgentName, stripAgentAddress } from "../config/agentDetection";
 import { resolveWakeWordLanguage } from "./dictationRouting";
 
 import { appendScreenContextSuffix, resolvePrompt } from "../config/prompts";
+import { resolveDictationToneStyle } from "../config/toneStyle";
+import { selectionEditToneSentence } from "../config/prompts/toneStyle";
 import { syncService } from "../services/SyncService.js";
 import { evaluateFinishedRecording, withSalvageWarning } from "./recordingValidation";
 import { isEmptyRecording } from "./recordingGuard";
-import { matchesDictionaryPrompt } from "../utils/dictionaryEchoFilter.js";
-
-import { getDictionaryHintWords } from "../utils/snippets";
+import { startRecordingSpool, takeInterruptedRecordings } from "./recordingSpool";
+import {
+  matchesDictionaryPrompt,
+  stripTrailingDictionaryEcho,
+} from "../utils/dictionaryEchoFilter.js";
+import {
+  joinDictionaryPromptTiers,
+  PROMPT_HEAD_TERMS,
+  selectDictionaryPromptTiers,
+  WHISPER_DECODER_PROMPT_CHARS,
+} from "../utils/dictionaryPromptCap.js";
+import {
+  getDictionaryHintTiers,
+  getEffectiveDictionaryWords,
+  getLlmDictionaryWords,
+  MAX_SHARED_KEYTERMS,
+} from "../utils/snippets";
 import { normalizeAgentSelectionContext } from "../utils/agentSelectionContext";
 import { getAgentName } from "../utils/agentName";
 
 import {
   buildSelectionEditSystemPrompt,
   buildSelectionEditUserPrompt,
+  createSelectionCompletionMarker,
   extractSelectionEditReplacement,
   getSelectionCaptureDisposition,
+  isSelectionQuestionResponse,
 } from "./selectionEditing";
 
-const REASONING_CACHE_TTL = 30000; // 30 seconds
-// A server-side rollout change (a provider switched on or rolled back) must
-// reach a long-running app without a restart.
-const STT_CONFIG_TTL_MS = 15 * 60 * 1000;
 const RECORDING_TIMESLICE_MS = 250; // flush chunks periodically so short recordings still carry audio frames. See #871.
-// Failure detector only: fires when the worklet or audio graph is dead and never flushes.
-const PREVIEW_FLUSH_WATCHDOG_MS = 1000;
 const neverCancelled = () => false;
-const MIN_SPARSE_RECORDING_DURATION_SECONDS = 3;
-const MIN_UNIQUE_WORD_GAIN = 2;
+
+// A selection edit that fails leaves its transcript behind; it rides out on the
+// error so the failed history entry keeps it. Non-enumerable, so a logged error
+// never writes the text out.
+const attachTranscript = (error, transcript, clientTranscriptionId) => {
+  if (!error?.selectionEditFatal || error.transcript !== undefined) return;
+  const text = typeof transcript === "string" ? transcript.trim() : "";
+  if (!text) return;
+  Object.defineProperty(error, "transcript", { value: text, configurable: true });
+  if (clientTranscriptionId) {
+    Object.defineProperty(error, "transcriptClientId", {
+      value: clientTranscriptionId,
+      configurable: true,
+    });
+  }
+};
+
+const SELECTION_EDIT_FAILURE_COPY = {
+  SELECTION_EDIT_INVALID_RESPONSE: "invalidResponse",
+  OUTPUT_COMPLETION_UNVERIFIED: "invalidResponse",
+  SELECTION_EDIT_EMPTY_RESPONSE: "emptyResponse",
+  "services.reasoning.emptyOutput": "emptyResponse",
+  "services.reasoning.truncatedOutput": "truncatedResponse",
+  "hooks.audioRecording.errorDescriptions.cleanupEmptyReply": "emptyResponse",
+  "hooks.audioRecording.errorDescriptions.cleanupTruncated": "truncatedResponse",
+};
 
 const cleanupFailureFromError = (error) => ({
   message: error?.message || String(error),
@@ -93,15 +133,6 @@ const cleanupFailureFromError = (error) => ({
   ...(error?.technicalDetails ? { technicalDetails: error.technicalDetails } : {}),
 });
 
-const cloudSignInRequiredError = () => {
-  const err = new Error(
-    "OpenWhispr Cloud requires sign-in. Please sign in again or switch to BYOK mode."
-  );
-  err.code = "AUTH_REQUIRED";
-  err.messageKey = "hooks.audioRecording.errorDescriptions.sessionExpired";
-  return err;
-};
-
 const micDeviceKey = (settings) =>
   `${settings.microphoneSelectionMode}|${settings.selectedMicDeviceId}`;
 
@@ -114,12 +145,7 @@ function getEffectiveRetentionPreferences() {
   };
 }
 
-// Insights sync is opt-in, so nothing analytics-only may ride along on a cloud
-// request until the user has enabled it. History retention gates it too: the
-// local write below the same gate is skipped, and the cloud must not keep rows
-// the device never recorded. Managed workspaces that forbid cloud backup forbid
-// these counters with it — they are user data leaving the device like any other.
-function analyticsSyncEnabled(settings = getSettings()) {
+export function analyticsSyncEnabled(settings = getSettings()) {
   return (
     settings.isSignedIn &&
     settings.insightsSyncEnabled &&
@@ -133,34 +159,10 @@ function dictationAgentPrompt(settings, agentName) {
   return resolvePrompt("dictationAgent", {
     agentName,
     language: settings.preferredLanguage,
-    customDictionary: getDictionaryHintWords(settings),
+    customDictionary: getLlmDictionaryWords(settings, { includeTriggers: true }),
     uiLanguage: settings.uiLanguage,
   });
 }
-
-// Realtime providers expose no finalize handshake (unlike Deepgram/AssemblyAI/
-// Corti), so the transcript tail lands whenever it lands — wait, don't sleep.
-const STREAMING_FINAL_QUIET_MS = 250;
-const STREAMING_FINAL_CEILING_MS = 2000;
-
-// Both realtime providers share the dictation realtime IPC surface and differ
-// only in the token-provider id. Forcing `provider` here (even though
-// buildStreamingSessionOptions already stamps it) is pinned by
-// audioManagerStreamingRouting.test.js: the hardened main-process allowlist
-// fails closed on an options object that lost the tag (#1624).
-
-// Batch providers that must transcribe via a main-process proxy (CORS,
-// non-Bearer auth, OAuth, or attested transport) instead of a renderer fetch.
-function audioExtensionForMime(mimeType) {
-  if (mimeType.includes("ogg")) return "ogg";
-  if (mimeType.includes("mp4")) return "mp4";
-  if (mimeType.includes("mpeg")) return "mp3";
-  if (mimeType.includes("wav")) return "wav";
-  return "webm";
-}
-
-// Workspace-managed Azure STT: the Entra token lives in the main process, so
-// dictation dispatches over IPC exactly like the proxied providers below.
 
 class AudioManager {
   constructor() {
@@ -180,7 +182,10 @@ class AudioManager {
     this._micOpenReported = false;
     this.preparedMicCapture = new PreparedMicCapture({
       dispose: (prepared) => this._disposePrepared(prepared),
-      onActiveChange: () => this._syncMicOpenGate(),
+      onActiveChange: () => {
+        this._syncMicOpenGate();
+        this.onStateChange?.(this.getState());
+      },
     });
     const micSettings = getSettings();
     this._micHoldSeconds = Number(micSettings.micWarmHoldSeconds) || 0;
@@ -264,19 +269,25 @@ class AudioManager {
     this._activeStreamingSessionId = null;
     this.streamingFallbackRecorder = null;
     this.streamingFallbackChunks = [];
+    this._recordingSpool = null;
     this.voiceAgentRequested = false;
     this.translationRequested = false;
     this.translationApplied = false;
     this.pendingSelectionEdit = null;
     this.pendingAssistantConversation = null;
     this.pendingCleanupFailure = null;
+    this._shownCleanupSetupKey = null;
     this._processingCancellationGeneration = 0;
     this._activeProcessingPipeline = null;
     this.assistantSelectionContext = null;
     this.screenContextPromise = null;
+    this.toneStylePromise = null;
+    this.lastToneAppCategory = null;
+    this.toneStyleStartDeadline = 0;
     this.selectionCapturePromise = null;
     this.sttConfig = null;
     this.sttConfigFetchedAt = null;
+    this.sttConfigGeneration = 0;
     this.streamingFallbackReason = null;
     this._streamingFailoverReason = null;
     this._streamingSpeechGateState = null;
@@ -290,7 +301,7 @@ class AudioManager {
     this._batchPcmTap = null;
     this._rotatingBatchRecorder = null;
     this._rotationResolve = null;
-    this._stopRequestedDuringMicRecovery = false;
+    this._batchStopRequested = false;
     this._cancelRequestedDuringMicRecovery = false;
     this._streamingFallbackSegments = [];
     this._streamingMicSwapPromise = null;
@@ -300,7 +311,8 @@ class AudioManager {
         try {
           const constraints = await this.getAudioConstraints(
             false,
-            reason === "devicechange" || reason === "devicechange-ended"
+            reason === "devicechange" || reason === "devicechange-ended",
+            true
           );
           return await navigator.mediaDevices.getUserMedia(constraints);
         } catch (error) {
@@ -309,29 +321,57 @@ class AudioManager {
             { error: error.message },
             "audio"
           );
-          const fallback = await this.getAudioConstraints(true);
+          const fallback = await this.getAudioConstraints(true, false, true);
           return navigator.mediaDevices.getUserMedia(fallback);
         }
       },
       onRecovered: (replacement, previous) => this.replaceActiveMic(replacement, previous),
       onStatusChange: (status) => this.setMicCaptureStatus(status),
+      logger,
+      logScope: "audio",
     });
   }
 
-  getCustomDictionaryPrompt() {
-    const words = getDictionaryHintWords(getSettings());
-    return words.length > 0 ? words.join(", ") : null;
+  // A recording's chunks are spooled until its result is saved, so a hung or
+  // crashed app can hand the audio back on the next launch (#2073).
+  _startRecordingSpool() {
+    const { dataRetentionEnabled, audioRetentionDays } = getEffectiveRetentionPreferences();
+    if (!dataRetentionEnabled || audioRetentionDays <= 0) return null;
+    return startRecordingSpool(this.translationRequested ? "translation" : null);
   }
 
-  // Script conversion targets whatever the user ends up pasting: the translation
-  // target when translating, otherwise the dictation language. Using the STT
-  // language here would force zh-TW source audio back to Traditional even when
-  // the user asked to translate into Simplified.
-  //
-  // Only a completed translate step actually moves text into the target language.
-  // When translation is unreachable, skipped or fails, the source transcript is
-  // what gets pasted, so it must be scripted as the STT language — otherwise a
-  // failed ja → zh-CN run would run Japanese through OpenCC (会議の資料 → 会议の数据).
+  _takeRecordingSpool() {
+    const spool = this._recordingSpool;
+    this._recordingSpool = null;
+    return spool;
+  }
+
+  getCustomDictionaryArray(settings = getSettings()) {
+    return getEffectiveDictionaryWords(settings);
+  }
+
+  getCustomDictionaryPromptTiers(maxChars, sharedLimits) {
+    const settings = getSettings();
+    const tiers = getDictionaryHintTiers(settings);
+    if (maxChars !== undefined) return selectDictionaryPromptTiers(tiers, maxChars, sharedLimits);
+    const scriptBias = this.getWhisperPrompt(settings, null);
+    return selectDictionaryPromptTiers(tiers, Infinity, {
+      sharedChars: WHISPER_DECODER_PROMPT_CHARS - (scriptBias ? scriptBias.length + 1 : 0),
+      sharedWords: MAX_SHARED_KEYTERMS,
+      totalTerms: PROMPT_HEAD_TERMS,
+    });
+  }
+
+  getCustomDictionaryPrompt(maxChars, sharedLimits) {
+    return (
+      joinDictionaryPromptTiers(this.getCustomDictionaryPromptTiers(maxChars, sharedLimits)) || null
+    );
+  }
+
+  getPersonalDictionaryPrompt(settings = getSettings()) {
+    return getDictionaryHintTiers(settings)[0].join(", ") || null;
+  }
+
   getEffectiveOutputLanguage(settings) {
     if (this.translationRequested && this.translationApplied) {
       return settings.translationTargetLanguage || "auto";
@@ -339,15 +379,22 @@ class AudioManager {
     return this.getEffectiveSttLanguage(settings);
   }
 
-  // Whisper only accepts language "zh"; script (简体/繁體) is applied here. See #975.
-  // No transcript exists yet, so only an explicit zh-CN/zh-TW may bias the prompt.
+  getWhisperPrompt(settings = getSettings(), dictionaryPrompt = this.getCustomDictionaryPrompt()) {
+    return mergeWhisperPrompt(
+      dictionaryPrompt,
+      resolveChineseScriptTarget(
+        this.getEffectiveSttLanguage(settings),
+        settings.chineseScriptPreference
+      )
+    );
+  }
 
-  // Cleanup runs before the translate step, so it still works in the STT language.
   getCleanupLanguage(settings) {
     return resolveCleanupLanguage(this.getEffectiveSttLanguage(settings));
   }
 
   finalizeChineseScript(text, settings = getSettings()) {
+    if (this.pendingSelectionEdit) return text;
     return applyChineseScript(
       text,
       resolveChineseScriptTarget(
@@ -358,9 +405,32 @@ class AudioManager {
     );
   }
 
-  // Check the dictionary on its own as well as the full prompt: the echo filter needs
-  // 70% of the prompt's words to appear, and a Chinese script bias counts as one more
-  // word, which alone pushes a one- or two-term dictionary under the threshold.
+  isDictionaryEcho(text, dictionaryPrompt, personalPrompt) {
+    if (dictionaryPrompt === undefined) {
+      dictionaryPrompt = this.getCustomDictionaryPrompt();
+      personalPrompt = this.getPersonalDictionaryPrompt();
+    }
+    const settings = getSettings();
+    const prompts = [dictionaryPrompt];
+    if (personalPrompt && personalPrompt !== dictionaryPrompt) prompts.push(personalPrompt);
+    return prompts.some(
+      (prompt) =>
+        matchesDictionaryPrompt(text, prompt) ||
+        matchesDictionaryPrompt(text, this.getWhisperPrompt(settings, prompt))
+    );
+  }
+
+  stripTrailingDictionaryEcho(text, sentPrompt) {
+    const stripped = stripTrailingDictionaryEcho(text, sentPrompt, this.getCustomDictionaryArray());
+    if (stripped !== text) {
+      logger.debug(
+        "Stripped trailing dictionary echo",
+        { originalLength: text.length, strippedLength: stripped.length },
+        "transcription"
+      );
+    }
+    return stripped;
+  }
 
   setCallbacks({
     onStateChange,
@@ -383,7 +453,6 @@ class AudioManager {
     this.onTranslationFallback = onTranslationFallback;
   }
 
-  // Fail-open: translation degraded/failed but raw text is still pasted. Surface why.
   notifyTranslationFallback(reason) {
     this.onTranslationFallback?.({ reason });
   }
@@ -395,13 +464,12 @@ class AudioManager {
       isRecording: this.isRecording,
       isProcessing: this.isProcessing,
       isStreaming: this.isStreaming,
+      isPreparing: this.preparedMicCapture.active,
       micCaptureStatus: status,
     });
   }
 
   async beginMicRecovery(stream) {
-    // A stop/cancel can land during the awaits between recorder start and this
-    // call; never arm recovery for a recording that already ended.
     if (!this.isRecording) return;
     await this.micRecovery.start(stream, {
       followDefault: followsSystemDefaultMic(getSettings()),
@@ -414,7 +482,6 @@ class AudioManager {
   }
 
   async mergeRecordedSegments(segments) {
-    // Header-only segments carry no audio frames and crash FFmpeg's concat (#871).
     const usable = segments.filter((segment) => segment && !isEmptyRecording(segment.size));
     if (usable.length === 0) return null;
     if (usable.length === 1) return usable[0];
@@ -444,12 +511,8 @@ class AudioManager {
     this.pendingAssistantConversation = null;
     this.pendingCleanupFailure = null;
     this.assistantSelectionContext = null;
-    // No recording must ever see a stale capture (e.g. left over from a
-    // cancelled voice-agent recording, even after the setting was turned
-    // off). A live voice-agent start re-captures right after this call.
     this.screenContextPromise = null;
-    // Same for a prefetched selection: bounded to one recording, so a read taken
-    // in an earlier app can never be edited in place by this command.
+    this.toneStylePromise = null;
     this.selectionCapturePromise = null;
   }
 
@@ -469,8 +532,6 @@ class AudioManager {
     this.translationApplied = false;
   }
 
-  // In translation mode the STT hint is the configured source language, not
-  // the UI-wide preferred language; "auto" keeps whisper auto-detection.
   getEffectiveSttLanguage(settings) {
     if (this.translationRequested) {
       return settings.translationSourceLanguage || "auto";
@@ -478,24 +539,15 @@ class AudioManager {
     return settings.preferredLanguage;
   }
 
-  // Kicked off at voice-agent recording start (so the screenshot reflects the
-  // invocation moment) and consumed after transcription by the reasoning route.
   beginScreenContextCapture() {
     this.screenContextPromise = window.electronAPI?.captureScreenContext?.() ?? null;
   }
 
-  // Kicked off at voice-agent recording start, alongside the screenshot, so the
-  // read resolves while the user is still speaking. The editable-caret probe
-  // only matters when auto-paste could deliver to that caret, so the flag
-  // spares the main process a binary spawn otherwise.
   beginSelectionCapture() {
     this.selectionCapturePromise =
       window.electronAPI?.captureSelectedText?.({
         probeEditable: Boolean(getSettings().autoPasteEnabled),
       }) ?? null;
-    // Marks the stored promise handled without consuming it: a failure nobody is
-    // awaiting yet must not surface as an unhandled rejection, and the awaiting
-    // caller must still see the original error.
     this.selectionCapturePromise?.catch(() => {});
   }
 
@@ -515,8 +567,6 @@ class AudioManager {
     this.screenContextPromise = null;
     if (!pending) return null;
     try {
-      // Capture resolves in well under a second; the race only protects the
-      // paste path if the IPC ever hangs.
       const image = await Promise.race([
         pending,
         new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
@@ -528,8 +578,26 @@ class AudioManager {
     }
   }
 
-  // An agent-route failure pastes the spoken command verbatim into the focused
-  // app — surface that. Cleanup failures stay quiet; raw text is a fine result.
+  beginToneStyleCapture() {
+    this.toneStylePromise =
+      window.electronAPI?.captureDictationAppCategory?.()?.catch(() => null) ?? null;
+    this.toneStyleStartDeadline = performance.now() + 250;
+  }
+
+  async consumeToneStyle() {
+    const pending = this.toneStylePromise;
+    this.toneStylePromise = null;
+    const settings = getSettings();
+    if (!pending || !settings.toneStyleEnabled) return null;
+    const appCategory = await Promise.race([
+      pending,
+      new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+    ]);
+    const toneStyle = resolveDictationToneStyle(settings.toneStyles, appCategory);
+    logger.logReasoning("TONE_STYLE", toneStyle);
+    return toneStyle;
+  }
+
   _notifyAgentReasoningFailed() {
     this.onError?.({
       code: "AGENT_REASONING_FAILED",
@@ -554,19 +622,38 @@ class AudioManager {
     throw error;
   }
 
-  async getAudioConstraints(forceDefaultMic = false, refreshSystemDefault = false) {
-    const settings = getSettings();
+  setSttConfig(config) {
+    this.sttConfig = config;
+    this.sttConfigFetchedAt = Date.now();
+  }
 
-    // All browser audio processing disabled to avoid OS-level side-effects.
-    // AGC off: Chromium's AGC on Windows mutates the system mic volume via WASAPI (#476).
-    // Echo cancellation and noise suppression off to avoid latency and speech distortion.
-    // Stereo recording required — mono WebM breaks silence detection on Linux/PipeWire (#472).
-    const noProcessing = {
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-      channelCount: 2,
-    };
+  isSttConfigStale() {
+    return false;
+  }
+
+  invalidateSttConfig() {
+    this.sttConfig = null;
+    this.sttConfigFetchedAt = null;
+    this.sttConfigGeneration += 1;
+  }
+
+  shouldUseStreaming() {
+    return false;
+  }
+
+  warmupStreamingConnection() {}
+
+  markCleanupNoticeShown(failure) {
+    if (failure?.setupKey) this._shownCleanupSetupKey = failure.setupKey;
+  }
+
+  async getAudioConstraints(
+    forceDefaultMic = false,
+    refreshSystemDefault = false,
+    waitForSystemDefault = false
+  ) {
+    const settings = getSettings();
+    const noProcessing = TRANSCRIPTION_AUDIO_CONSTRAINTS;
 
     if (
       !forceDefaultMic &&
@@ -584,6 +671,7 @@ class AudioManager {
         settings,
         forceSystemDefault: forceDefaultMic,
         refreshSystemDefault: forceDefaultMic || refreshSystemDefault,
+        waitForSystemDefault,
       });
       const deviceId = resolution.device?.deviceId;
 
@@ -620,7 +708,7 @@ class AudioManager {
   }
 
   async cacheMicrophoneDeviceId() {
-    if (this.cachedMicDeviceId) return; // Already cached
+    if (this.cachedMicDeviceId) return;
 
     try {
       const resolution = await resolvePreferredMicrophone({ settings: getSettings() });
@@ -637,19 +725,8 @@ class AudioManager {
     }
   }
 
-  // Open the mic the moment a dictation is likely (push-to-talk key-down,
-  // toggle press) and hand the same stream — plus everything its pre-roll
-  // recorder already captured — to the real recording. Replaces the one-shot
-  // warmupMicDriver (#845): a raced warm-up never resolved before the
-  // recording's own open, so it only ever added a concurrent double open.
   async prepareMicCapture() {
-    // Preparing opens the device, so it answers to the same policy as the
-    // recording it anticipates — otherwise a blocked user's key-down would
-    // still light the mic and buffer pre-roll.
     if (!this.isRecordingAllowedByPolicy()) return null;
-    // A start already awaiting the mic open leaves isRecording false for as long
-    // as that open takes, so without this guard a second prepare would open the
-    // device again and buffer a pre-roll no recording ever answers.
     if (
       this._startInProgress ||
       this.isRecording ||
@@ -662,8 +739,6 @@ class AudioManager {
     }
     try {
       const prepared = await this.preparedMicCapture.prepare(async () => {
-        // Built before the mic opens so its graph is rendering by the time the
-        // pre-roll recorder starts; a tap attached later misses the first frames.
         const pcmTap = this._startPcmTap();
         try {
           const constraints = await this.getAudioConstraints();
@@ -698,10 +773,6 @@ class AudioManager {
     this.preparedMicCapture.cancel();
   }
 
-  // Tells the main process whether this renderer is holding the mic open outside
-  // a recording — an idle hold or a prepared capture. Recordings are gated by
-  // setUserRecording instead. Without this the device-global macOS/Linux mic
-  // signal reports our own capture as a meeting.
   _syncMicOpenGate() {
     const open = this.micStreamHold.active || this.preparedMicCapture.active;
     if (open === this._micOpenReported) return;
@@ -715,9 +786,6 @@ class AudioManager {
     this._markCaptureStreamReleased();
   }
 
-  // Record from the instant the prepared stream delivers frames. If the hold
-  // guard confirms a real dictation these chunks become the recording's opening;
-  // a cancel discards them without the audio ever leaving the renderer.
   _startPreRollRecorder(prepared, pcmTap) {
     try {
       const recorder = new MediaRecorder(prepared.stream);
@@ -742,8 +810,6 @@ class AudioManager {
     return this.workletBlobUrl;
   }
 
-  // The PCM shadow provides finite previews and a complete 16 kHz WAV when
-  // coverage is verified. Otherwise the original MediaRecorder audio wins.
   _startPcmTap() {
     try {
       return new PcmTap(this.getWorkletBlobUrl());
@@ -766,10 +832,6 @@ class AudioManager {
     this._micWarmedAt = Date.now();
   }
 
-  // Every capture-stream release funnels through here: the driver was
-  // demonstrably open, so stamp warmth (a free warm window for the next open,
-  // replacing #1284's post-transcription re-warm and its extra device open)
-  // and restart the idle-hold countdown.
   _markCaptureStreamReleased() {
     this._stampMicWarm();
     this.micStreamHold.touch();
@@ -790,14 +852,7 @@ class AudioManager {
     return this.micStreamHold.adoptAndClone(stream, key);
   }
 
-  // TTL-gated warm-up used only by the streaming-connection warm-up. The
-  // recording paths never warm-then-discard — they open once via
-  // prepareMicCapture and keep the stream. A stream resolving past the deadline
-  // still stamps warmth: the driver did come up, which is exactly what the
-  // slowest machines need recorded (#845).
   async _warmMicDriverIfCold(logCategory) {
-    // A held master already has the driver up; opening a second device to prove
-    // it is the concurrent double open this replaced.
     if (this.micStreamHold.active) {
       this._stampMicWarm();
       return;
@@ -830,13 +885,9 @@ class AudioManager {
     }
   }
 
-  // Recovers a dead/muted capture: retries the same device, then hops to the OS default,
-  // remembering a silent pinned device for the session. Throws MicUnusableError when no
-  // input delivers audio. See #1152.
   async acquireHealthyMicStream(rawStream, constraints) {
     const pinnedMicDeviceId = constraints.audio?.deviceId?.exact ?? null;
     let fallbackMicUnusable = false;
-    // Keep verifying after a rejection too, otherwise a muted default records silence unnoticed.
     const verifyMic = pinnedMicDeviceId !== null || this.rejectedMicDeviceId !== null;
     const stream = await reacquireIfDead(
       rawStream,
@@ -888,11 +939,18 @@ class AudioManager {
         return false;
       }
 
+      const activationGeneration = this._activationCaptureGeneration ?? 0;
+      if (
+        !(await this._beginActivationCapture()) ||
+        activationGeneration !== (this._activationCaptureGeneration ?? 0)
+      ) {
+        return false;
+      }
+
       const startRequestedAt = performance.now();
       prepared = forceDefaultMic ? null : await this.preparedMicCapture.take();
       const constraints =
         prepared?.constraints ?? (await this.getAudioConstraints(forceDefaultMic));
-      // Without a prepared capture the tap starts here, before the mic opens.
       freshTap = prepared ? null : this._startPcmTap();
       const micStream = prepared?.stream ?? (await this._acquireCaptureStream(constraints));
       const micReadyAt = performance.now();
@@ -918,7 +976,6 @@ class AudioManager {
       try {
         this._silenceCtx = new AudioContext();
         if (this._silenceCtx.state === "suspended") {
-          // Not awaited — resume() can hang when the output device is wedged.
           this._silenceCtx.resume().catch(() => {});
         }
         this._silenceAnalyser = this._silenceCtx.createAnalyser();
@@ -928,7 +985,6 @@ class AudioManager {
         this._localSpeechGateState = createLocalSpeechGateState();
         const dataArray = new Uint8Array(this._silenceAnalyser.fftSize);
         this._silenceInterval = setInterval(() => {
-          // A stalled context reads flat silence; recording no windows fails the gate open.
           if (this._silenceCtx?.state !== "running") return;
           this._silenceAnalyser.getByteTimeDomainData(dataArray);
           let sum = 0;
@@ -950,7 +1006,7 @@ class AudioManager {
       this.audioChunks = [];
       this._batchSegments = [];
       this._closeBatchPcmTap();
-      this._stopRequestedDuringMicRecovery = false;
+      this._batchStopRequested = false;
       this._cancelRequestedDuringMicRecovery = false;
       this._receivedAudioData = false;
       const preRollUsable =
@@ -960,15 +1016,9 @@ class AudioManager {
       const preRoll = preRollUsable
         ? { recorder: prepared.recorder, chunks: prepared.chunks }
         : null;
-      // Pre-roll audio is part of the recording, so the reported duration
-      // starts when the prepared stream started — but only when its recorder
-      // was adopted; a prepared stream without pre-roll contributes no audio
-      // before this point, and back-dating would inflate durationSeconds.
       this.recordingStartTime = preRoll ? prepared.startedAt : Date.now();
-      // The tap shadows the recorder from its first frame: the pre-roll's own,
-      // or the one built before the mic opened. A tap started now would miss
-      // the opening, so an unusable pre-roll leaves the WebM path in charge.
       this._batchPcmTap = preRoll ? prepared.pcmTap : freshTap;
+      this._recordingSpool = this._startRecordingSpool();
       this.createBatchRecorder(micStream, preRoll);
       freshTap?.attach(micStream);
       preparedAdopted = true;
@@ -976,6 +1026,7 @@ class AudioManager {
       this.onStateChange?.({
         isRecording: true,
         isProcessing: false,
+        isPreparing: false,
         micCaptureStatus: "active",
       });
       logger.info(
@@ -1023,12 +1074,10 @@ class AudioManager {
 
       return true;
     } catch (error) {
-      // A prepared value the recording never adopted still owns a live stream
-      // (and possibly a pre-roll recorder); release it before any retry.
+      this._cancelActivationCapture(this._takeActivationCapture());
       freshTap?.close();
       if (prepared && !preparedAdopted) this._disposePrepared(prepared);
       if (isStaleDeviceError(error) && !forceDefaultMic) {
-        // Pinned mic is gone (Chromium rotates IDs / device unplugged). Retry once on the default mic. See #900.
         logger.warn("Pinned microphone unavailable, retrying on default mic", {}, "audio");
         this.cachedMicDeviceId = null;
         return this.startRecording(true);
@@ -1065,26 +1114,23 @@ class AudioManager {
   }
 
   createBatchRecorder(micStream, adoption = null) {
-    // Adopting the pre-roll recorder keeps every chunk captured since key-down:
-    // rebinding the handlers below transfers ownership with no gap and no
-    // re-encode, and the seeded chunks become the recording's opening.
     const recorder = adoption?.recorder ?? new MediaRecorder(micStream);
     const segmentChunks = adoption ? [...adoption.chunks] : [];
     if (segmentChunks.length > 0) {
       this._receivedAudioData = true;
-      // The speech-gate analyser only attaches at recording start, so it never
-      // measured these frames. Fail the gate open rather than let it discard a
-      // short utterance spoken entirely in pre-roll (#845).
       this._localSpeechGateState = null;
     }
     this.mediaRecorder = recorder;
     this.audioChunks = segmentChunks;
     this.recordingMimeType = recorder.mimeType || "audio/webm";
+    const spoolChunk = this._recordingSpool?.addSegment(this.recordingMimeType);
+    segmentChunks.forEach((chunk) => spoolChunk?.(chunk));
 
     recorder.ondataavailable = (event) => {
       if (event.data && event.data.size > 0) {
         this._receivedAudioData = true;
         segmentChunks.push(event.data);
+        spoolChunk?.(event.data);
       }
     };
 
@@ -1092,9 +1138,6 @@ class AudioManager {
       const segment = new Blob(segmentChunks, { type: recorder.mimeType || "audio/webm" });
       segmentChunks.length = 0;
       const rotating = this._rotatingBatchRecorder === recorder;
-      // The recorder also stops on its own when its mic track dies (the stream
-      // goes inactive). While recovery is armed, treat that like a rotation:
-      // bank the segment and keep the recording alive for the replacement mic.
       if (rotating || this.micRecovery.started) {
         if (segment.size > 0) this._batchSegments.push(segment);
         micStream.getTracks().forEach((track) => track.stop());
@@ -1119,7 +1162,22 @@ class AudioManager {
   }
 
   async finalizeBatchRecording(finalSegment) {
+    const spool = this._takeRecordingSpool();
+    const activationCapture = this._takeActivationCapture();
+    try {
+      if (activationCapture) {
+        void window.electronAPI?.stopActivationCapture?.(activationCapture).catch(() => {});
+      }
+      await this._finalizeBatchRecording(finalSegment, activationCapture);
+    } finally {
+      this._cancelActivationCapture(activationCapture);
+      spool?.finish();
+    }
+  }
+
+  async _finalizeBatchRecording(finalSegment, activationCapture = null) {
     const processingPipeline = this._startProcessingPipeline();
+    processingPipeline.activationCapture = activationCapture;
     const wasCancelled = () => this._shouldAbandonProcessingPipeline(processingPipeline);
     this.micRecovery.stop();
     this.teardownSpeechGate();
@@ -1133,6 +1191,7 @@ class AudioManager {
     this.onStateChange?.({
       isRecording: false,
       isProcessing: true,
+      isPreparing: false,
       micCaptureStatus: "inactive",
     });
 
@@ -1149,7 +1208,6 @@ class AudioManager {
         return;
       }
       logger.error("Failed to assemble recovered recording", { error: error.message }, "audio");
-      // Salvage the largest segment rather than dropping the whole recording.
       audioBlob = this.getLargestRecordedSegment(segments);
       salvagedRecording = !!audioBlob;
     }
@@ -1194,7 +1252,6 @@ class AudioManager {
       this.onTranscriptionComplete?.({ success: true, text: "" });
       return;
     }
-    // Non-commit sessions stop concurrently with the decode below.
     const previewStop = this._streamingCommitActive ? await previewStopPromise : null;
     if (wasCancelled()) {
       this._settleProcessingPipeline(processingPipeline);
@@ -1214,19 +1271,18 @@ class AudioManager {
       },
       processingPipeline
     );
+    await processingPipeline.resultHandled;
   }
 
   async replaceBatchMic(replacement) {
     try {
       const recorder = this.mediaRecorder;
       if (!recorder) throw new Error("Batch recorder is no longer active");
-      // An auto-stopped recorder (mic track died) already banked its segment in
-      // onstop; only a live recorder needs the explicit rotation handshake.
       if (recorder.state === "recording") {
         await new Promise((resolve) => {
           this._rotatingBatchRecorder = recorder;
           this._rotationResolve = resolve;
-          recorder.stop();
+          if (typeof recorder.stop === "function") recorder.stop();
         });
       }
       if (!this.isRecording) throw new Error("Recording stopped during microphone recovery");
@@ -1244,30 +1300,28 @@ class AudioManager {
       this._batchPcmTap?.attach(replacement);
       this.createBatchRecorder(replacement);
     } finally {
-      // Honor a stop/cancel that arrived mid-rotation even when the swap failed —
-      // dropping it would leave an unstoppable recording (isRecording stuck true).
       const cancelRequested = this._cancelRequestedDuringMicRecovery;
-      const stopRequested = this._stopRequestedDuringMicRecovery;
+      const stopRequested = this._batchStopRequested;
       this._cancelRequestedDuringMicRecovery = false;
-      this._stopRequestedDuringMicRecovery = false;
+      this._batchStopRequested = false;
       if (cancelRequested) this.cancelRecording();
       else if (stopRequested) this.stopRecording();
     }
   }
 
   stopRecording() {
+    if (this._batchStopRequested) return false;
     this.micRecovery.stop();
     if (this._rotatingBatchRecorder) {
-      this._stopRequestedDuringMicRecovery = true;
+      this._batchStopRequested = true;
       return true;
     }
     if (this.mediaRecorder?.state === "recording") {
       this.mediaRecorder.stop();
+      this._batchStopRequested = true;
       return true;
     }
     if (this.isRecording && !this.isStreaming) {
-      // The mic died mid-recovery, so no live recorder exists; finalize what
-      // was captured instead of leaving the recording unstoppable.
       void this.finalizeBatchRecording(null);
       return true;
     }
@@ -1286,9 +1340,6 @@ class AudioManager {
     this._levelData = null;
   }
 
-  // Live input level (RMS 0..~1) for the waveform, read from whichever
-  // pipeline is recording: the batch speech-gate analyser or the streaming
-  // path's analyser. Null (waveform rests) when neither is live.
   getRecordingAudioLevel() {
     const pair = this._silenceAnalyser
       ? { ctx: this._silenceCtx, analyser: this._silenceAnalyser }
@@ -1297,8 +1348,6 @@ class AudioManager {
         : null;
     if (!pair?.ctx) return null;
     if (pair.ctx.state === "suspended") {
-      // A suspended context reads flat silence — nudge it awake (not awaited;
-      // resume() can hang when the output device is wedged).
       pair.ctx.resume().catch(() => {});
       return null;
     }
@@ -1317,6 +1366,7 @@ class AudioManager {
   }
 
   cancelRecording() {
+    this._cancelActivationCapture(this._takeActivationCapture());
     this.micRecovery.stop();
     if (this._rotatingBatchRecorder) {
       this._cancelRequestedDuringMicRecovery = true;
@@ -1330,12 +1380,9 @@ class AudioManager {
         this.persistDiscardedBatchRecording(discarded);
       };
 
-      // Detach from manager state before recorder.stop(): its final
-      // dataavailable/onstop land async and must not block or observe the
-      // next recording.
       this.resetDiscardedBatchRecordingState();
 
-      recorder.stop();
+      if (typeof recorder.stop === "function") recorder.stop();
 
       if (recorder.stream) {
         recorder.stream.getTracks().forEach((track) => track.stop());
@@ -1345,8 +1392,6 @@ class AudioManager {
       return true;
     }
     if (this.isRecording && !this.isStreaming) {
-      // The mic died mid-recovery, so no live recorder exists; discard what was
-      // captured instead of leaving the recording uncancelable.
       this.discardBatchRecording();
       return true;
     }
@@ -1372,6 +1417,7 @@ class AudioManager {
   }
 
   resetDiscardedBatchRecordingState() {
+    this._takeRecordingSpool()?.finish();
     this.teardownSpeechGate();
     this._localSpeechGateState = null;
 
@@ -1383,7 +1429,7 @@ class AudioManager {
     this.audioChunks = [];
     this._batchSegments = [];
     this.recordingStartTime = null;
-    this.onStateChange?.({ isRecording: false, isProcessing: false });
+    this.onStateChange?.({ isRecording: false, isProcessing: false, isPreparing: false });
   }
 
   persistDiscardedBatchRecording({
@@ -1393,15 +1439,10 @@ class AudioManager {
     segments,
     mimeType,
   }) {
-    // This must run after MediaRecorder's final dataavailable event, so decide
-    // whether to retain the discarded audio from the snapshot rather than live
-    // manager state (which may already belong to a new recording).
     const shouldSave =
       shouldSaveDiscardedRecording(getSettings(), durationSeconds, usePolicyStore.getState()) &&
       (chunks.length > 0 || segments.length > 0);
     if (shouldSave) {
-      // Assemble and save in the background — the merge crosses IPC into FFmpeg
-      // and must not delay the recorder becoming available again.
       void (async () => {
         try {
           const current = new Blob(chunks, { type: mimeType });
@@ -1435,6 +1476,8 @@ class AudioManager {
     const pipeline = {
       cancellationGeneration: this._processingCancellationGeneration ?? 0,
       controller: new AbortController(),
+      activationCapture: null,
+      resultHandled: undefined,
     };
     this._activeProcessingPipeline = pipeline;
     return pipeline;
@@ -1453,27 +1496,18 @@ class AudioManager {
     this._activeProcessingPipeline = null;
     if (this.isProcessing) {
       this.isProcessing = false;
-      this.onStateChange?.({ isRecording: false, isProcessing: false });
+      this.onStateChange?.({ isRecording: false, isProcessing: false, isPreparing: false });
     }
     return true;
   }
 
   cancelProcessing() {
+    this._cancelActivationCapture(this._activeProcessingPipeline?.activationCapture);
     if (this.isProcessing) {
       this._activeProcessingPipeline?.controller.abort(NIMI_USER_CANCEL);
       this._processingCancellationGeneration = (this._processingCancellationGeneration ?? 0) + 1;
-      // Release this foreground interaction. The request runner separately
-      // awaits the explicit Cancel and reports rejection or unconfirmed stop;
-      // this local UI transition makes no claim about remote execution.
       this.isProcessing = false;
-      this.onStateChange?.({ isRecording: false, isProcessing: false });
-      // finalizeBatchRecording's earlier cleanupPreview() call (without
-      // dismiss:true) already put the live-transcript panel in a "hold"
-      // state — meant to keep showing the final/cleanup text, not close it.
-      // onError used to be what actually closed the panel on a failure; the
-      // processAudio cancel guard means onError never fires for a cancel, so
-      // the close has to happen here instead, independent of onError. Only
-      // reached for this foreground processing interaction.
+      this.onStateChange?.({ isRecording: false, isProcessing: false, isPreparing: false });
       window.electronAPI?.dismissDictationPreview?.();
       return true;
     }
@@ -1509,28 +1543,40 @@ class AudioManager {
       return;
     }
 
+    const clientTranscriptionId = crypto.randomUUID();
     try {
       const sourceAudio = metadata.rawWav ?? audioBlob;
       if (wasCancelled()) return;
+      const dictionaryPrompt = this.getCustomDictionaryPrompt() || "";
       const response = await transcribeNimiRecording(
         sourceAudio,
         getBaseLanguageCode(this.getEffectiveSttLanguage(settings)) || "",
         pipeline.controller.signal,
-        this.getCustomDictionaryPrompt() || ""
+        dictionaryPrompt
       );
       if (wasCancelled()) return;
-      const rawText = response.transcript.text;
+      const rawText = dictionaryPrompt
+        ? this.stripTrailingDictionaryEcho(response.transcript.text, dictionaryPrompt)
+        : response.transcript.text;
+      let processedText = "";
+      if (rawText) {
+        try {
+          processedText = await this.processTranscriptionWithNimi(
+            rawText,
+            wasCancelled,
+            pipeline.controller.signal
+          );
+        } catch (reasoningError) {
+          attachTranscript(reasoningError, rawText, clientTranscriptionId);
+          throw reasoningError;
+        }
+      }
       let result = {
         success: true,
-        text: rawText
-          ? await this.processTranscriptionWithNimi(
-              rawText,
-              wasCancelled,
-              pipeline.controller.signal
-            )
-          : "",
+        text: processedText,
         rawText,
         source: "nimi",
+        clientTranscriptionId,
         transcription: response.transcript,
         chunks: response.chunks,
         decodedRawWav: Boolean(metadata.rawWav),
@@ -1549,8 +1595,6 @@ class AudioManager {
         model: null,
       };
 
-      // A salvaged WebM only matters to whoever decoded it; the tap's WAV spans
-      // the whole recording.
       result = withSalvageWarning(result, metadata.salvagedRecording && !result?.decodedRawWav);
 
       result = {
@@ -1560,23 +1604,30 @@ class AudioManager {
           : {}),
         ...this._takePendingResultExtras(),
       };
-      // Delivery is App work after successful inference. Keep its lifetime
-      // supervised and report callback failures without relabeling saved ASR.
+
+      await this._completeActivationCapture(pipeline.activationCapture, result);
+      if (wasCancelled()) return;
+      this._recordDictationCompleted(result);
+
       logger.info(
         "Dictation delivery started",
         { source: result.source, textLength: result.text.length },
         "clipboard"
       );
-      try {
-        await this.onTranscriptionComplete?.(result);
-      } catch (deliveryError) {
-        logger.error(
-          "Dictation delivery callback failed",
-          { error: deliveryError?.message },
-          "clipboard"
-        );
-        this.onError?.({ title: "Paste Error", code: "PASTE_FAILED", transcript: result.text });
-      }
+      const deliveryPromise = (async () => {
+        try {
+          await this.onTranscriptionComplete?.(result);
+        } catch (deliveryError) {
+          logger.error(
+            "Dictation delivery callback failed",
+            { error: deliveryError?.message },
+            "clipboard"
+          );
+          this.onError?.({ title: "Paste Error", code: "PASTE_FAILED", transcript: result.text });
+        }
+      })();
+      pipeline.resultHandled = deliveryPromise;
+      await deliveryPromise;
       logger.info("Dictation delivery settled", { source: result.source }, "clipboard");
 
       if (result?.source === "openwhispr") {
@@ -1596,10 +1647,9 @@ class AudioManager {
         audioSizeBytes: audioBlob.size,
         audioFormat: audioBlob.type,
         outputTextLength: result?.text?.length,
+        transcriptionProcessingDurationMs:
+          result?.timings?.transcriptionProcessingDurationMs ?? null,
       };
-
-      timingData.transcriptionProcessingDurationMs =
-        result?.timings?.transcriptionProcessingDurationMs ?? null;
 
       logger.info("Pipeline timing", timingData, "performance");
     } catch (error) {
@@ -1617,8 +1667,6 @@ class AudioManager {
             jobId: error.jobId ?? error.details?.jobId,
             clientSubmissionId: error.clientSubmissionId ?? error.details?.clientSubmissionId,
           });
-        // The user cancelled mid-pipeline; the aborted request's rejection is
-        // the expected outcome, not a failure to report or persist.
         logger.info("Transcription cancelled by user", { errorAtMs }, "performance");
         return;
       }
@@ -1636,15 +1684,17 @@ class AudioManager {
       noAudioDetected = outcome.noAudio;
       if (outcome.report) this.onError?.(outcome.report);
       if (outcome.keepAudio && this.lastAudioBlob) {
-        this.saveFailedTranscription(error.message, error.code || null, metadata);
+        pipeline.resultHandled = this.saveFailedTranscription(
+          error.message,
+          error.code || null,
+          metadata,
+          { transcript: error.transcript, clientTranscriptionId: error.transcriptClientId }
+        );
       }
     } finally {
       const shouldNotifyNoAudio =
         !wasCancelled() && noAudioDetected && this._activeProcessingPipeline === pipeline;
       this._settleProcessingPipeline(pipeline);
-      // Every provider reports genuine silence through this one post-processing
-      // outcome. The pill can now leave thinking before the error surface takes
-      // ownership, instead of receiving an IPC event mid-pipeline.
       if (shouldNotifyNoAudio) this.onNoAudio?.();
     }
   }
@@ -1689,32 +1739,22 @@ class AudioManager {
         stack: error.stack,
       });
 
-      // The selected image is part of this edit. An error must not silently
-      // become a different text-only task or recover/replay a retired request.
       assertActive();
       throw error;
     }
   }
 
-  // Panel-first banking: the command streams into the assistant panel with
-  // the chat's tools and memory once transcription completes; nothing types
-  // at the cursor. The transcript flows back as the result text so history
-  // and previews stay truthful.
   _bankAssistantDirective(transcript, config, options = {}) {
     if (!this.isProcessing) return;
     const { selectedContext, deliverySessionId, deliveryAcceptsMarkdown } = options || {};
     this.pendingAssistantConversation = {
       transcript,
-      // Keep the original capture for the panel's own public image request,
-      // separate from the in-place editor's reasoning options.
       screenContext: config?.rawScreenContext ?? null,
       ...(selectedContext ? { selectedContext } : {}),
       ...(deliverySessionId ? { deliverySessionId, deliveryAcceptsMarkdown } : {}),
     };
   }
 
-  // Consume the directives banked during reasoning so that exactly one
-  // transcription result — batch or streaming — carries them.
   _takePendingResultExtras() {
     const extras = {
       ...(this.pendingAssistantConversation
@@ -1729,8 +1769,6 @@ class AudioManager {
     return extras;
   }
 
-  // Panel-first commands make no LLM call here — the panel resolves the Voice
-  // Assistant scope itself — so the org policy guard must run at bank time.
   _bankPanelAgentCommand(
     text,
     agentName,
@@ -1747,9 +1785,13 @@ class AudioManager {
           config?.wakeWordLanguage ?? resolveWakeWordLanguage(settings),
           config?.snippets ?? settings.snippets
         );
-    const transcript = selectedText === undefined ? command : `${command}\n\n"${selectedText}"`;
-    this._bankAssistantDirective(transcript, config, {
-      selectedContext,
+    const resolvedSelectedContext =
+      selectedContext ??
+      (selectedText === undefined
+        ? undefined
+        : { text: selectedText, sourceMessageId: "", source: "external" });
+    this._bankAssistantDirective(command, config, {
+      selectedContext: resolvedSelectedContext,
       deliverySessionId,
       deliveryAcceptsMarkdown,
     });
@@ -1760,9 +1802,6 @@ class AudioManager {
     if (wasCancelled()) return text;
     const assistantSelectionContext = this.consumeAssistantSelectionContext();
     if (assistantSelectionContext) {
-      // An in-panel selection is conversational context, not an editable OS
-      // target. Keep it on the existing panel-first route and leave the
-      // external selection replacement path completely untouched.
       this.selectionCapturePromise = null;
       return this._bankPanelAgentCommand(text, agentName, config, {
         selectedContext: assistantSelectionContext,
@@ -1792,8 +1831,6 @@ class AudioManager {
     const deliveryAcceptsMarkdown = capture?.acceptsMarkdown === true;
 
     if (!config?.selectionEditReachable) {
-      // No in-place editor: the panel never types, so only a readable
-      // selection is quoted; every other capture sends the plain command.
       return this._bankPanelAgentCommand(text, agentName, config, {
         selectedText:
           captureDisposition === "selection" && typeof capture?.text === "string"
@@ -1805,9 +1842,6 @@ class AudioManager {
     }
 
     if (capture?.status === "too_large") {
-      // A large selection definitely exists, so running the command as plain
-      // agent dictation would paste over it — the one capture failure that
-      // must not fall through.
       const error = new Error(
         `Selected text exceeds the ${capture.maxCharacters || 6000} character limit`
       );
@@ -1825,9 +1859,6 @@ class AudioManager {
     }
 
     if (capture?.status !== "selected") {
-      // A captured target changing, a synthetic-copy failure, or an unexpected
-      // accessibility result is ambiguous: a normal agent paste could overwrite
-      // unrelated selected text. Abort instead of falling through.
       const error = new Error("Selection edit could not safely verify the selected text");
       error.code = "SELECTION_EDIT_CAPTURE_FAILED";
       error.messageKey =
@@ -1838,8 +1869,11 @@ class AudioManager {
       throw error;
     }
 
-    // These are routing directives for this method, not reasoning options —
-    // strip them before the config reaches ReasoningService.
+    const toneStyle = await this.consumeToneStyle();
+    const toneSentence = toneStyle ? selectionEditToneSentence(toneStyle) : "";
+    const withToneSentence = (prompt) =>
+      toneSentence ? `${String(prompt ?? "").trim()}\n\n${toneSentence}` : prompt;
+
     const { selectionEditReachable, rawScreenContext, wakeWordLanguage, ...reasoningOptions } =
       config ?? {};
     const selectionConfig = {
@@ -1849,11 +1883,17 @@ class AudioManager {
       temperature: config?.temperature ?? 0.2,
       requireCompleteOutput: true,
     };
-    const completionMarker = `__OPENWHISPR_SELECTION_COMPLETE_${crypto.randomUUID()}__`;
+    const completionMarker = createSelectionCompletionMarker();
     selectionConfig.systemPrompt = buildSelectionEditSystemPrompt(
-      config?.systemPrompt,
+      withToneSentence(config?.systemPrompt),
       completionMarker
     );
+    if (config?.textOnlySystemPrompt) {
+      selectionConfig.textOnlySystemPrompt = buildSelectionEditSystemPrompt(
+        withToneSentence(config.textOnlySystemPrompt),
+        completionMarker
+      );
+    }
     const userPrompt = buildSelectionEditUserPrompt(text, capture.text);
 
     try {
@@ -1865,21 +1905,29 @@ class AudioManager {
         wasCancelled
       );
       if (wasCancelled()) return text;
-      const replacement = extractSelectionEditReplacement(result, completionMarker);
-      this.pendingSelectionEdit = { sessionId: capture.sessionId };
-      return replacement;
+      if (!isSelectionQuestionResponse(result, completionMarker)) {
+        const replacement = extractSelectionEditReplacement(result, completionMarker);
+        this.pendingSelectionEdit = { sessionId: capture.sessionId };
+        return replacement;
+      }
     } catch (cause) {
-      const error = new Error(`Selection edit failed: ${cause.message}`);
-      error.code = "SELECTION_EDIT_REASONING_FAILED";
-      error.messageKey = "hooks.audioRecording.selectionEditing.reasoningFailed";
+      const error = Object.assign(new Error(`Selection edit failed: ${cause.message}`), cause);
+      const failure =
+        SELECTION_EDIT_FAILURE_COPY[cause.messageKey] || SELECTION_EDIT_FAILURE_COPY[cause.code];
+      error.code =
+        (typeof cause.code === "string" && cause.code) || "SELECTION_EDIT_REASONING_FAILED";
+      error.messageKey = failure
+        ? `hooks.audioRecording.selectionEditing.${failure}`
+        : cause.messageKey || "hooks.audioRecording.selectionEditing.reasoningFailed";
       error.selectionEditFatal = true;
       error.cause = cause;
       throw error;
     }
-  }
 
-  // Cleanup-then-translate chain shared by batch, cloud, and streaming paths: Step 1
-  // (optional cleanup) soft-fails to input; Step 2 translates unless source === target.
+    return this._bankPanelAgentCommand(text, agentName, config, {
+      selectedText: capture.text,
+    });
+  }
 
   async processTranscriptionWithNimi(text, wasCancelled, signal) {
     const settings = getSettings();
@@ -1887,12 +1935,20 @@ class AudioManager {
     const promptOptions = {
       agentName,
       language: settings.preferredLanguage,
-      customDictionary: getDictionaryHintWords(settings),
+      customDictionary: getLlmDictionaryWords(settings, { includeTriggers: true }),
       uiLanguage: settings.uiLanguage,
     };
     if (
-      this.voiceAgentRequested ||
-      (settings.useDictationAgent && detectAgentName(text, agentName))
+      !this.translationRequested &&
+      (this.voiceAgentRequested ||
+        (settings.useDictationAgent &&
+          agentName &&
+          detectAgentName(
+            text,
+            agentName,
+            resolveWakeWordLanguage(settings, null, text),
+            settings.snippets
+          )))
     ) {
       signal?.throwIfAborted();
       if (wasCancelled()) return text;
@@ -1918,10 +1974,14 @@ class AudioManager {
     }
     let output = text;
     if (settings.useCleanupModel) {
+      const toneStyle = this.translationRequested ? null : await this.consumeToneStyle();
       try {
         output = await ReasoningService.processText(text, "", agentName, {
           signal,
-          systemPrompt: resolvePrompt("cleanup", promptOptions),
+          systemPrompt: resolvePrompt("cleanup", {
+            ...promptOptions,
+            ...(toneStyle ? { tone: toneStyle.tone, appCategory: toneStyle.appCategory } : {}),
+          }),
           requireCompleteOutput: true,
         });
         signal?.throwIfAborted();
@@ -1953,9 +2013,6 @@ class AudioManager {
     return this.finalizeChineseScript(output);
   }
 
-  // Local-vs-cloud is decided upstream, so useLocalWhisper is forced off here:
-  // the local→cloud fallback resolves its cloud endpoint through this too.
-
   async safePaste(text, options = {}) {
     try {
       const result = await window.electronAPI.pasteText(text, options);
@@ -1984,11 +2041,70 @@ class AudioManager {
       this.onError?.({
         title: "Paste Error",
         code: "PASTE_FAILED",
-        // Keep the platform's guidance, without Electron's IPC wrapper around it.
         description: message.replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, ""),
         transcript: text,
       });
       return { pasted: false };
+    }
+  }
+
+  async _beginActivationCapture() {
+    if (this._activationCapture || this.voiceAgentRequested) return true;
+    const generation = this._activationCaptureGeneration ?? 0;
+    try {
+      const id = await window.electronAPI?.beginActivationCapture?.();
+      if (generation !== (this._activationCaptureGeneration ?? 0)) {
+        this._cancelActivationCapture(id);
+        return false;
+      }
+      this._activationCapture = id;
+    } catch {
+      // Marketing capture must never interrupt dictation.
+    }
+    return generation === (this._activationCaptureGeneration ?? 0);
+  }
+
+  _takeActivationCapture() {
+    this._activationCaptureGeneration = (this._activationCaptureGeneration ?? 0) + 1;
+    const id = this._activationCapture;
+    this._activationCapture = null;
+    return id;
+  }
+
+  _cancelActivationCapture(id) {
+    if (id) void window.electronAPI?.cancelActivationCapture?.(id).catch(() => {});
+  }
+
+  async _completeActivationCapture(id, result) {
+    if (!id) return;
+    const words =
+      result?.success && !result.assistantConversation && !result.selectionEdit
+        ? countSpokenWords(result.rawText)
+        : 0;
+    try {
+      await window.electronAPI?.finishActivationCapture?.(id, words);
+    } catch {
+      // The main-process pending capture fences completeness after write failure.
+    }
+  }
+
+  _recordDictationCompleted(result) {
+    try {
+      const words =
+        result?.success && !result.assistantConversation && !result.selectionEdit
+          ? countSpokenWords(result.rawText)
+          : 0;
+      if (words === 0 || !result.clientTranscriptionId) return;
+      void window.electronAPI
+        ?.recordDictationCompleted?.({
+          captureId: result.clientTranscriptionId,
+          words,
+          mode: resolveAnalyticsMode(getSettings(), this.lastAudioMetadata?.provider),
+          ...(result.analyticsOccurredAt ? { startedAt: result.analyticsOccurredAt } : {}),
+        })
+        .catch(() => {});
+    } catch {
+      // Measurement must never interrupt dictation.
     }
   }
 
@@ -2036,7 +2152,6 @@ class AudioManager {
       });
       if (result?.id) syncService.debouncedPush("transcription", result.id);
 
-      // Save audio if we have a captured blob and the transcription was saved successfully
       if (result?.id && this.lastAudioBlob) {
         if (audioRetentionDays > 0) {
           try {
@@ -2047,7 +2162,6 @@ class AudioManager {
               this.lastAudioMetadata
             );
           } catch (audioErr) {
-            // Non-blocking: transcription is saved even if audio save fails
             logger.warn("Failed to save transcription audio", { error: audioErr.message }, "audio");
           }
         }
@@ -2056,12 +2170,17 @@ class AudioManager {
       }
 
       return true;
-    } catch (error) {
+    } catch {
       return false;
     }
   }
 
-  async saveFailedTranscription(errorMessage, errorCode = null, metadata = {}) {
+  async saveFailedTranscription(
+    errorMessage,
+    errorCode = null,
+    metadata = {},
+    { transcript = "", clientTranscriptionId } = {}
+  ) {
     const { dataRetentionEnabled, audioRetentionDays } = getEffectiveRetentionPreferences();
     if (!dataRetentionEnabled) {
       logger.debug("Skipping failed transcription save — data retention disabled", {}, "audio");
@@ -2071,15 +2190,21 @@ class AudioManager {
     }
 
     try {
-      const result = await window.electronAPI.saveTranscription("", null, {
-        status: "failed",
-        errorMessage,
-        errorCode,
-        routeKind: this.translationRequested ? "translation" : null,
-        ...(metadata?.analyticsOccurredAt
-          ? { analyticsOccurredAt: metadata.analyticsOccurredAt }
-          : {}),
-      });
+      const keptTranscript = typeof transcript === "string" ? transcript : "";
+      const result = await window.electronAPI.saveTranscription(
+        keptTranscript,
+        keptTranscript || null,
+        {
+          status: "failed",
+          errorMessage,
+          errorCode,
+          routeKind: this.translationRequested ? "translation" : null,
+          ...(clientTranscriptionId ? { clientTranscriptionId } : {}),
+          ...(metadata?.analyticsOccurredAt
+            ? { analyticsOccurredAt: metadata.analyticsOccurredAt }
+            : {}),
+        }
+      );
       if (result?.id) syncService.debouncedPush("transcription", result.id);
 
       if (result?.id && this.lastAudioBlob) {
@@ -2097,9 +2222,7 @@ class AudioManager {
           } catch (audioErr) {
             logger.warn(
               "Failed to save audio for failed transcription",
-              {
-                error: audioErr.message,
-              },
+              { error: audioErr.message },
               "audio"
             );
           }
@@ -2110,9 +2233,7 @@ class AudioManager {
     } catch (error) {
       logger.error(
         "Failed to save failed transcription record",
-        {
-          error: error.message,
-        },
+        { error: error.message },
         "audio"
       );
     }
@@ -2146,8 +2267,6 @@ class AudioManager {
         { error: error.message },
         "audio"
       );
-      // A discarded row is only recoverable through its audio; if the audio save
-      // failed, drop the dead row instead of leaving an empty unrecoverable entry. See #907.
       if (savedId != null) {
         try {
           await window.electronAPI.deleteTranscription(savedId);
@@ -2162,31 +2281,73 @@ class AudioManager {
     }
   }
 
+  async recoverInterruptedRecordings(errorMessage) {
+    let recordings;
+    try {
+      recordings = await takeInterruptedRecordings();
+    } catch (error) {
+      logger.warn("Failed to read interrupted recordings", { error: error.message }, "audio");
+      return;
+    }
+    const { dataRetentionEnabled, audioRetentionDays } = getEffectiveRetentionPreferences();
+    const keepAudio = dataRetentionEnabled && audioRetentionDays > 0;
+    for (const recording of recordings) {
+      if (!keepAudio || (await this._saveInterruptedRecording(recording, errorMessage))) {
+        recording.discard();
+      }
+    }
+  }
+
+  async _saveInterruptedRecording({ segments, startedAt, durationMs, routeKind }, errorMessage) {
+    let audio;
+    try {
+      audio = await this.mergeRecordedSegments(segments);
+    } catch (error) {
+      logger.warn("Failed to merge interrupted recording", { error: error.message }, "audio");
+      audio = this.getLargestRecordedSegment(segments);
+    }
+    if (!audio) return true;
+
+    let savedId = null;
+    try {
+      const result = await window.electronAPI.saveTranscription("", null, {
+        status: "failed",
+        errorMessage,
+        errorCode: "CRASH_RECOVERY",
+        routeKind,
+        analyticsOccurredAt: new Date(startedAt).toISOString(),
+      });
+      savedId = result?.id ?? null;
+      if (savedId === null) return false;
+      const audioResult = await window.electronAPI.saveTranscriptionAudio(
+        savedId,
+        await audio.arrayBuffer(),
+        { durationMs, provider: null, model: null }
+      );
+      if (!audioResult?.success) throw new Error("Failed to save recovered audio");
+      syncService.debouncedPush("transcription", savedId);
+      logger.info("Recovered interrupted recording", { id: savedId, durationMs }, "audio");
+      return true;
+    } catch (error) {
+      logger.error("Failed to save interrupted recording", { error: error.message }, "audio");
+      if (savedId !== null) {
+        await window.electronAPI.deleteTranscription(savedId).catch(() => {});
+      }
+      return false;
+    }
+  }
+
   getState() {
     return {
       isRecording: this.isRecording,
       isProcessing: this.isProcessing,
       isStreaming: this.isStreaming,
+      isPreparing: this.preparedMicCapture.active,
       isStreamingStartInProgress: this.streamingStartInProgress,
       isFinalizingStreaming: Boolean(this._streamingStopPromise),
       micCaptureStatus: this.micCaptureStatus,
     };
   }
-
-  // Warmup exercises the same connect that recording start will make, so a
-  // failing warmup predicts a guaranteed user-facing failure at the next
-  // keypress — #1624 logged exactly this on every idle cycle for days at warn
-  // level and nobody saw it. Error level, provider named, streak counted.
-
-  // Turns a failed dictation-realtime-start result into a batch fallback or
-  // the error the user must see.
-
-  // Why this cloud upload is batch instead of the managed Orukeet stream, for
-  // the rollout's fallback-rate metric. Cleared on read: it describes one recording.
-
-  // Resolves once the transcript stops moving. An outstanding partial proves its
-  // final is still in flight, so only the ceiling ends the wait until it lands —
-  // a plain debounce would expire on the very tail this exists to catch.
 
   cleanup() {
     this._nimiPreview?.close();
@@ -2200,8 +2361,11 @@ class AudioManager {
     this.micStreamHold.drop();
     this.lastAudioBlob = null;
     this.lastAudioMetadata = null;
-    if (this.mediaRecorder?.state === "recording") {
-      this.cancelRecording();
+    const recorder = this.mediaRecorder;
+    const stoppedByCancel =
+      recorder?.state === "recording" && !this._rotatingBatchRecorder && this.cancelRecording();
+    if (!stoppedByCancel) {
+      recorder?.stream?.getTracks().forEach((track) => track.stop());
     }
     if (this.persistentAudioContext && this.persistentAudioContext.state !== "closed") {
       this.persistentAudioContext.close().catch(() => {});

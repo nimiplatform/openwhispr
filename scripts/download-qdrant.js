@@ -14,8 +14,10 @@ const {
 
 const QDRANT_REPO = "qdrant/qdrant";
 
-// Version can be pinned via environment variable for reproducible builds
-const VERSION_OVERRIDE = process.env.QDRANT_VERSION || null;
+// Qdrant publishes releases before their binary build jobs finish. Pin a complete
+// release so every platform packages the same version, independent of upstream timing.
+const VERSION_OVERRIDE = process.env.QDRANT_VERSION || "";
+const QDRANT_VERSION = VERSION_OVERRIDE || "v1.20.1";
 
 const BINARIES = {
   "darwin-arm64": {
@@ -47,21 +49,13 @@ let cachedRelease = null;
 
 async function getRelease() {
   if (cachedRelease) return cachedRelease;
-
-  if (VERSION_OVERRIDE) {
-    cachedRelease = await fetchLatestRelease(QDRANT_REPO, { tag: VERSION_OVERRIDE });
-  } else {
-    cachedRelease = await fetchLatestRelease(QDRANT_REPO);
-  }
+  cachedRelease = await fetchLatestRelease(QDRANT_REPO, { tag: QDRANT_VERSION });
   return cachedRelease;
 }
 
-function getDownloadUrl(release, archiveName) {
-  if (VERSION_OVERRIDE) {
-    if (!/^v\d+\.\d+\.\d+$/.test(VERSION_OVERRIDE)) {
-      throw new Error("QDRANT_VERSION must name an exact stable release tag");
-    }
-    return `https://github.com/${QDRANT_REPO}/releases/download/${VERSION_OVERRIDE}/${archiveName}`;
+function getDownloadUrl(release, archiveName, useDirectPinnedWindowsUrl = false) {
+  if (useDirectPinnedWindowsUrl) {
+    return `https://github.com/${QDRANT_REPO}/releases/download/${QDRANT_VERSION}/${archiveName}`;
   }
   const asset = release?.assets?.find((a) => a.name === archiveName);
   return asset?.url || null;
@@ -75,7 +69,7 @@ function isCurrentVersion(markerPath, version) {
   }
 }
 
-async function downloadBinary(platformArch, config, release, isForce = false) {
+async function downloadBinary(platformArch, config, release, isForce = false, directWindowsPin = false) {
   if (!config) {
     console.log(`  [qdrant] ${platformArch}: Not supported`);
     return false;
@@ -83,14 +77,14 @@ async function downloadBinary(platformArch, config, release, isForce = false) {
 
   const outputPath = path.join(BIN_DIR, config.outputName);
   const markerPath = path.join(BIN_DIR, `.qdrant-${platformArch}.json`);
-  const version = VERSION_OVERRIDE || release.tag;
+  const version = directWindowsPin ? QDRANT_VERSION : release.tag;
 
   if (fs.existsSync(outputPath) && !isForce && isCurrentVersion(markerPath, version)) {
     console.log(`  [qdrant] ${platformArch}: Already up to date (${version})`);
     return true;
   }
 
-  const url = getDownloadUrl(release, config.archiveName);
+  const url = getDownloadUrl(release, config.archiveName, directWindowsPin);
   if (!url) {
     console.error(`  [qdrant] ${platformArch}: Asset ${config.archiveName} not found in release`);
     return false;
@@ -101,7 +95,7 @@ async function downloadBinary(platformArch, config, release, isForce = false) {
 
   try {
     await downloadFile(url, archivePath);
-    if (version === "v1.19.2" && platformArch === "win32-x64") {
+    if (directWindowsPin && version === "v1.19.2" && platformArch === "win32-x64") {
       const actual = crypto.createHash("sha256").update(fs.readFileSync(archivePath)).digest("hex");
       if (actual !== "7d86596f16c6e85d45a50312f5e16ccb51e059b62e3d7308110cb65b4c799a4d") {
         throw new Error("Pinned Qdrant Windows archive checksum mismatch");
@@ -136,25 +130,26 @@ async function downloadBinary(platformArch, config, release, isForce = false) {
 }
 
 async function main() {
-  if (VERSION_OVERRIDE) {
-    console.log(`\n[qdrant] Using pinned version: ${VERSION_OVERRIDE}`);
-  } else {
-    console.log("\n[qdrant] Fetching latest release...");
-  }
-  const release = VERSION_OVERRIDE ? null : await getRelease();
+  const args = parseArgs();
+  const directWindowsPin =
+    Boolean(VERSION_OVERRIDE) &&
+    VERSION_OVERRIDE === "v1.19.2" &&
+    args.isCurrent &&
+    args.platformArch === "win32-x64";
 
-  if (!VERSION_OVERRIDE && !release) {
+  console.log(`\n[qdrant] Using pinned version: ${QDRANT_VERSION}`);
+  const release = directWindowsPin ? null : await getRelease();
+
+  if (!directWindowsPin && !release) {
     console.error(`[qdrant] Could not fetch release from ${QDRANT_REPO}`);
     console.log(`\nMake sure release exists: https://github.com/${QDRANT_REPO}/releases`);
     process.exitCode = 1;
     return;
   }
 
-  console.log(`\nDownloading qdrant binaries (${VERSION_OVERRIDE || release.tag})...\n`);
+  console.log(`\nDownloading qdrant binaries (${directWindowsPin ? QDRANT_VERSION : release.tag})...\n`);
 
   fs.mkdirSync(BIN_DIR, { recursive: true });
-
-  const args = parseArgs();
 
   if (args.isCurrent) {
     if (!BINARIES[args.platformArch]) {
@@ -168,37 +163,33 @@ async function main() {
       args.platformArch,
       BINARIES[args.platformArch],
       release,
-      args.isForce
+      args.isForce,
+      directWindowsPin
     );
     if (!ok) {
       console.error(`Failed to download binaries for ${args.platformArch}`);
       process.exitCode = 1;
       return;
     }
-
-    if (args.shouldCleanup) {
-      cleanupFiles(BIN_DIR, "qdrant", `qdrant-${args.platformArch}`);
-    }
-  } else {
-    console.log("Downloading binaries for all platforms:");
-    for (const platformArch of Object.keys(BINARIES)) {
-      await downloadBinary(platformArch, BINARIES[platformArch], release, args.isForce);
-    }
+    return;
   }
 
-  console.log("\n---");
-
-  const files = fs.readdirSync(BIN_DIR).filter((f) => f.startsWith("qdrant"));
-  if (files.length > 0) {
-    console.log("Available qdrant binaries:\n");
-    files.forEach((f) => {
-      const stats = fs.statSync(path.join(BIN_DIR, f));
-      console.log(`  - ${f} (${Math.round(stats.size / 1024 / 1024)}MB)`);
-    });
-  } else {
-    console.log("No binaries downloaded yet.");
-    console.log(`\nMake sure release exists: https://github.com/${QDRANT_REPO}/releases`);
+  if (args.isAll) {
+    let allSucceeded = true;
+    for (const [platformArch, config] of Object.entries(BINARIES)) {
+      const ok = await downloadBinary(platformArch, config, release, args.isForce, false);
+      if (!ok) allSucceeded = false;
+    }
+    if (!allSucceeded) {
+      process.exitCode = 1;
+    }
+    return;
   }
+
+  cleanupFiles(BIN_DIR, "temp-qdrant-");
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(`\n[qdrant] Fatal error: ${error.message}`);
+  process.exitCode = 1;
+});

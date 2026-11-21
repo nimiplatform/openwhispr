@@ -52,7 +52,6 @@ function loadEnvironmentManager(t, userDataDirectory) {
 }
 
 test("fresh Chinese browser locale survives settings hydration", async (t) => {
-  installNavigatorLanguage(t, "zh-Hans-CN");
   installBrowserGlobals(t, {
     initialStorage: {
       customDictionary: JSON.stringify(["OpenWhispr"]),
@@ -65,6 +64,7 @@ test("fresh Chinese browser locale survives settings hydration", async (t) => {
       },
     },
   });
+  installNavigatorLanguage(t, "zh-Hans-CN");
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-ui-language-startup-test-",
   });

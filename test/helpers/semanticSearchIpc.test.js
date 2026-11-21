@@ -5,11 +5,12 @@ const original = Module._load;
 let auth = 0;
 Module._load = function (request, parent, isMain) {
   if (request === "./tokenStore") return { getGeneration: () => auth };
-  if (request === "./debugLogger") return { error() {} };
+  if (request === "./debugLogger") return { error() {}, debug() {} };
   return original.call(this, request, parent, isMain);
 };
-const { searchNimiNotes } = require("../../src/helpers/nimiNoteSearch");
+const { searchNimiNotes, searchNimiConversations } = require("../../src/helpers/nimiNoteSearch");
 Module._load = original;
+
 const keyword = { id: 1, title: "Keyword", content: "current" };
 function harness() {
   const database = {
@@ -20,10 +21,12 @@ function harness() {
   };
   return { database, query: "query", limit: 5, spaceId: 4, folderId: 12 };
 }
+
 test("unavailable semantic work returns its actual keyword mode", async () => {
   const input = harness();
   assert.deepEqual(await searchNimiNotes(input), { notes: [keyword], mode: "keyword" });
 });
+
 test("semantic note search fuses actual vector hits and validates every returned body in current SQLite scope", async () => {
   const input = harness();
   input.semanticSearch = {
@@ -36,6 +39,7 @@ test("semantic note search fuses actual vector hits and validates every returned
   assert.equal(result.mode, "hybrid");
   assert.deepEqual(result.notes.map((note) => note.id).sort(), [1, 2]);
 });
+
 test("a note moved out of its pinned folder while inference runs is excluded from both ranking legs", async () => {
   const input = harness();
   input.semanticSearch = {
@@ -47,6 +51,7 @@ test("a note moved out of its pinned folder while inference runs is excluded fro
   const result = await searchNimiNotes(input);
   assert.deepEqual(result.notes, []);
 });
+
 test("business login ABA and direct account replacement cannot return an earlier keyword snapshot", async () => {
   for (const change of [
     (input) => {
@@ -66,6 +71,7 @@ test("business login ABA and direct account replacement cannot return an earlier
     await assert.rejects(searchNimiNotes(input), /Note search account changed/);
   }
 });
+
 test("cancellation cannot become a keyword fallback or late search result", async () => {
   const input = harness();
   const controller = new AbortController();
@@ -79,6 +85,7 @@ test("cancellation cannot become a keyword fallback or late search result", asyn
   };
   await assert.rejects(searchNimiNotes(input), { name: "AbortError" });
 });
+
 test("retired Nimi Host scope cannot be replaced by current local keyword data", async () => {
   const input = harness();
   let current = true;
@@ -95,7 +102,6 @@ test("retired Nimi Host scope cannot be replaced by current local keyword data",
 });
 
 test("conversation results validate note ownership and archived state before actual delivery", async () => {
-  const { searchNimiConversations } = require("../../src/helpers/nimiNoteSearch");
   const input = harness();
   const conversations = new Map([
     [1, { id: 1, title: "Own", messages: [{ content: "current" }] }],
@@ -116,8 +122,8 @@ test("conversation results validate note ownership and archived state before act
   );
   assert.equal(result.conversations[0].last_message, "current");
 });
+
 test("conversation account retirement never delivers keyword fallback from a replacement scope", async () => {
-  const { searchNimiConversations } = require("../../src/helpers/nimiNoteSearch");
   const input = harness();
   input.semanticSearch = {
     searchConversations: async () => {

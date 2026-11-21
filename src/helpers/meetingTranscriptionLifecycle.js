@@ -41,10 +41,17 @@ function createMeetingTranscriptionLifecycle({
     return sessions.values().next().value ?? null;
   };
 
-  const stopSession = (expectedSessionId, { cancel = false } = {}) => {
+  // The first stop's reason is the one that ended the session.
+  const stopSession = (expectedSessionId, reasonOrOptions) => {
+    const isOptions = typeof reasonOrOptions === "object" && reasonOrOptions !== null;
+    const reason = typeof reasonOrOptions === "string" ? reasonOrOptions : reasonOrOptions?.reason;
+    const cancel = isOptions ? reasonOrOptions.cancel === true : reason === "window-lost";
     const session = resolveSession(expectedSessionId);
     if (!session) {
       return Promise.resolve({ success: false, reason: "stale-session" });
+    }
+    if (reason && !session.stopReason) {
+      session.stopReason = reason;
     }
     if (cancel && !session.cancelRequested) {
       session.cancelRequested = true;
@@ -61,7 +68,10 @@ function createMeetingTranscriptionLifecycle({
     session.stopPromise = enqueue(async () => {
       try {
         if (!session.startSucceeded) return { success: true };
-        return await stop(session.sessionId, { cancel: session.cancelRequested === true });
+        return await stop(session.sessionId, {
+          cancel: session.cancelRequested === true,
+          reason: session.stopReason,
+        });
       } finally {
         removeSession(session);
       }
@@ -79,7 +89,7 @@ function createMeetingTranscriptionLifecycle({
         session.ownerWebContents === ownerWebContents &&
         session.state !== "stopping"
       ) {
-        void stopSession(session.sessionId, { cancel: true }).catch((error) =>
+        void stopSession(session.sessionId, { cancel: true, reason: "window-lost" }).catch((error) =>
           onError(error, session.sessionId)
         );
       }
@@ -126,7 +136,7 @@ function createMeetingTranscriptionLifecycle({
     });
 
     const handleOwnerLoss = () => {
-      void stopSession(sessionId, { cancel: true }).catch((error) => {
+      void stopSession(sessionId, { cancel: true, reason: "window-lost" }).catch((error) => {
         onError(error, sessionId);
       });
     };

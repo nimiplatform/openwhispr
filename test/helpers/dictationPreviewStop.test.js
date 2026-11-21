@@ -1,3 +1,4 @@
+const { withDevicePolicy } = require("./harness/devicePolicy");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -63,18 +64,10 @@ function anything() {
   });
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 function scenario(t, { decode, stream, online = false } = {}) {
   const timers = new Map();
   t.mock.method(global, "setInterval", (callback) => {
-    const id = {};
+    const id = { unref() {} };
     timers.set(id, callback);
     return id;
   });
@@ -103,9 +96,11 @@ function scenario(t, { decode, stream, online = false } = {}) {
   };
   const IPCHandlers = require(handlersModulePath);
   IPCHandlers.prototype.setupHandlers.call(
-    new Proxy(target, {
-      get: (value, property) => (property in value ? value[property] : anything()),
-    })
+    withDevicePolicy(
+      new Proxy(target, {
+        get: (value, property) => (property in value ? value[property] : anything()),
+      })
+    )
   );
   const invoke = (channel, ...args) => handlers.get(channel)({}, ...args);
   const start = (model = "orukeet-v0.1.0") =>
@@ -145,6 +140,7 @@ test("native preview operations display supplied real text and never run an App 
   assert.ok(s.calls.shown.includes("actual Nimi text"));
   assert.equal(listeners.has("dictation-preview-audio"), false);
 });
+
 test("completion and dismiss remain ordered after native preview creation", async (t) => {
   const s = scenario(t);
   await s.start();

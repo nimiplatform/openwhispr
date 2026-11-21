@@ -51,7 +51,21 @@ test("explicit device cleanup covers this App's media, credentials and browser s
     "device cleanup removes the account scope binding"
   );
 
+  for (const fileName of [
+    "installed-models.json",
+    "model-registry.json",
+    "model-registry.json.backup",
+  ])
+    assert.ok(source.includes(`"${fileName}"`), `device cleanup removes ${fileName}`);
+
   assert.ok(source.includes('"connectors"'), "device cleanup removes encrypted connector logins");
+});
+
+test("Reset app removes the skills folder and its versions folder", () => {
+  assert.ok(cleanupHandler, "cleanup-app handler is present");
+  const list = cleanupHandler[1].match(/for \(const directoryName of (\[[^\]]*\])\)/);
+  assert.ok(list, "device cleanup still removes its userData folders in one list");
+  assert.deepEqual(JSON.parse(list[1]), ["connectors", "skills", "skill-versions"]);
 });
 
 // cleanup-app can't run outside Electron (it closes the database, clears
@@ -75,7 +89,7 @@ test("device cleanup revokes every stored connector login before the files and r
 
   for (const later of [
     "this.databaseManager?.db?.close()",
-    'for (const directoryName of ["connectors"])',
+    'for (const directoryName of ["connectors", "skills", "skill-versions"])',
   ]) {
     const at = source.indexOf(later);
     assert.ok(at >= 0, `device cleanup still contains ${later}`);

@@ -5,7 +5,13 @@ const Module = require("node:module");
 const originalLoad = Module._load;
 Module._load = function loadWithElectronStub(request, parent, isMain) {
   if (request === "electron") {
-    return { app: { isReady: () => false, getPath: () => "", getAppPath: () => process.cwd() } };
+    return {
+      app: {
+        isReady: () => false,
+        getPath: () => require("node:os").tmpdir(),
+        getAppPath: () => process.cwd(),
+      },
+    };
   }
   return originalLoad.call(this, request, parent, isMain);
 };

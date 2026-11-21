@@ -5,13 +5,20 @@ export const isRemoteWorkspace =
   document.documentElement?.hasAttribute?.("data-openwhispr-workspace") === true;
 let binding: RemoteWorkspace | undefined;
 
-// One immutable binding per trusted App document. Reconnection creates a new
-// iframe document; old callbacks can only observe their retired scope.
+// One active binding at a time per remote workspace view; old callbacks hold
+// their retired binding's aborted signal and cannot reach a newer workspace.
 export function bindWorkspace(value: RemoteWorkspace): void {
   if (!isRemoteWorkspace || binding)
     throw new Error("This App document cannot replace its workspace.");
   binding = value;
 }
+
+export function unbindWorkspace(expected?: RemoteWorkspace): void {
+  if (!expected || binding === expected) {
+    binding = undefined;
+  }
+}
+
 export function workspace(): RemoteWorkspace {
   if (!binding) throw new Error("The PC workspace is not connected.");
   binding.signal.throwIfAborted();

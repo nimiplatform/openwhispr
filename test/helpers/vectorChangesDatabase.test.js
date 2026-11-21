@@ -38,7 +38,7 @@ function createDatabase(t, { migrate = true, filename = ":memory:" } = {}) {
     }
   };
   sqlite.exec(
-    "CREATE TABLE IF NOT EXISTS spaces (id INTEGER PRIMARY KEY, kind TEXT); CREATE TABLE IF NOT EXISTS space_accounts (space_id INTEGER, account_id TEXT);"
+    "CREATE TABLE IF NOT EXISTS spaces (id INTEGER PRIMARY KEY, kind TEXT, account_id TEXT, workspace_id TEXT); CREATE TABLE IF NOT EXISTS space_accounts (space_id INTEGER, account_id TEXT);"
   );
   const manager = Object.create(DatabaseManager.prototype);
   manager.activeAccountId = null;

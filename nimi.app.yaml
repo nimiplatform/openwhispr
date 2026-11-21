@@ -1,4 +1,5 @@
 app_id: ai.nimi.openwhispr
+public_slug: openwhispr
 display_name: OpenWhispr
 version: 1.10.6
 profile: standalone

@@ -3,14 +3,15 @@ import {
   invokeNimiBusiness,
   NIMI_AI_CONFIG_CHANGED_EVENT,
 } from "../../services/nimiClient";
-import React, { useState, useRef, useEffect } from "react";
+import { useRegistryVersion } from "../../hooks/useRegistryVersion";
+import { useState, useRef, useEffect, useId } from "react";
 import { NIMI_USER_CANCEL } from "../../services/nimiRequest";
 import { useTranslation } from "react-i18next";
 import {
-  Upload,
   FileAudio,
   X,
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   FolderOpen,
   Plus,
@@ -18,13 +19,13 @@ import {
   Link2,
   Users,
 } from "../icons";
-import { useShallow } from "zustand/react/shallow";
 import { Button } from "../ui/button";
 import { PAGE_CONTENT_WIDTH_CLASS } from "../ui/pageWidth";
 import { CARD_SURFACE_CLASS } from "../ui/surfaces";
 import { GRADIENT_CIRCLE } from "../ui/gradientCircle";
 import { Toggle } from "../ui/toggle";
 import EmptyStateCard from "../ui/EmptyStateCard";
+import { DropZone } from "../ui/DropZone";
 import { cn } from "../lib/utils";
 import {
   Select,
@@ -42,55 +43,44 @@ import {
   findVideosFolder,
   DOWNLOAD_ERROR_KEYS,
   transcriptionErrorKey,
+  uploadRestrictionKey,
   MEETINGS_FOLDER_NAME,
 } from "./shared";
-import { useAuth } from "../../hooks/useAuth";
-import { useUsage } from "../../hooks/useUsage";
-import { useSettings } from "../../hooks/useSettings";
-import { requestSignIn } from "../../utils/requestSignIn";
 import { describeProviderError } from "../../utils/describeProviderError";
-import {
-  getAllReasoningModels,
-  getBatchTranscriptionModel,
-  getParakeetModelInfo,
-  getTranscriptionProviders,
-  isSherpaLocalProvider,
-} from "../../models/ModelRegistry";
-import {
-  useSettingsStore,
-  selectIsCloudCleanupMode,
-  selectPolicyEffectiveSettings,
-  selectResolvedUploadTranscription,
-  getSettings,
-} from "../../stores/settingsStore";
+import { useSettingsStore, getSettings } from "../../stores/settingsStore";
 import { useBatchQueue } from "../../stores/batchQueueStore";
 import type { TranscribeOptions } from "../../stores/batchQueueStore";
-import {
-  transcribeFileWithSpeakers,
-  getTranscriptionApiKey,
-} from "../../services/fileTranscription";
+import { transcribeFileWithSpeakers } from "../../services/fileTranscription";
 import type {
   FileTranscriptionConfig,
   FileTranscriptionResult,
   DiarizationSettings,
+  TranscriptionFile,
 } from "../../services/fileTranscription";
 import { MAX_SPEAKER_COUNT } from "../../constants/speakerDetection.json";
 import BatchQueueView from "./BatchQueueView";
 import { generateNoteTitle } from "../../utils/generateTitle";
 import { getBaseLanguageCode } from "../../utils/languageSupport";
-import { isTranscriptionContextAllowed } from "../../stores/policyRules";
+import {
+  isAudioFeatureAllowed,
+  isAudioFeatureDenied,
+  isTranscriptionContextAllowed,
+  transcriptionChoiceRefusal,
+} from "../../stores/policyRules";
 import { usePolicyStore } from "../../stores/policyStore";
-import { usePolicySnapshot, useTranscriptionContextAllowed } from "../../hooks/usePolicy";
-import { byokFileSizeLimit, resolveTranscriptionRoute } from "../../helpers/transcriptionRoute";
+import { onWorkspaceScopePublished } from "../../stores/workspaceStore";
+import {
+  usePolicySnapshot,
+  useTranscriptionChoiceRefusal,
+  useTranscriptionContextAllowed,
+} from "../../hooks/usePolicy";
 import { saveUploadNote, uploadTitleFallback } from "../../services/uploadNotes";
-import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
 import { isManagedTranscriptionActive } from "../../services/managedTranscription";
 import { UploadCompleteWarnings, UploadModelSettingsButton } from "./UploadAudioFeedback";
 import { isSupportedUploadFile, uploadFileUrlPattern } from "../../utils/uploadAudioFormats";
 import { isRemoteWorkspace, workspace } from "../../remote/context";
 import { chooseAudioFiles, stageAudioFiles } from "../../remote/files";
 import { downloadAudio, releaseAudioSource } from "../../services/audioSource";
-import type { TranscriptionFile } from "../../services/fileTranscription";
 
 type UploadState = "idle" | "selected" | "downloading" | "transcribing" | "complete" | "error";
 
@@ -148,6 +138,7 @@ interface UploadAudioViewProps {
 }
 
 export default function UploadAudioView({ onNoteCreated, onOpenSettings }: UploadAudioViewProps) {
+  useRegistryVersion();
   const { t } = useTranslation();
   const [state, setState] = useState<UploadState>("idle");
   const [file, setFile] = useState<{
@@ -174,8 +165,11 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   const [diarizationWarning, setDiarizationWarning] = useState(false);
   const [speakerMatchingWarning, setSpeakerMatchingWarning] = useState(false);
   const [noteId, setNoteId] = useState<number | null>(null);
+  // The saved note's space: from then on the folder picker files that note, so it lists that
+  // space's folders, never the Private of a workspace switched to since (M10).
+  const noteSpaceIdRef = useRef<number | null>(null);
+  const loadFoldersRef = useRef<() => Promise<void>>(async () => {});
   const [error, setError] = useState<string | null>(null);
-  const [isDragOver, setIsDragOver] = useState(false);
   const [progress, setProgress] = useState(0);
   const progressRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [chunkProgress, setChunkProgress] = useState<{
@@ -228,6 +222,8 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     numSpeakers: diarizationNumSpeakers ? Number(diarizationNumSpeakers) : null,
   });
   const [folders, setFolders] = useState<FolderItem[]>([]);
+  // The active workspace's Private, whose folders the list shows and new folders go to.
+  const [privateSpaceId, setPrivateSpaceId] = useState<number | null>(null);
   const [selectedFolderId, setSelectedFolderId] = useState<string>("");
   // Batch destination folder, deliberately separate from the single-flow one:
   // handleFolderChange moves the already-saved note when noteId is set.
@@ -239,81 +235,20 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   const [providerError, setProviderError] = useState<string | null>(null);
   const [providerRetry, setProviderRetry] = useState(0);
 
-  const { isSignedIn } = useAuth();
-  const usage = useUsage();
-  // The server enforces the free-tier size limit regardless, so an unresolved
-  // entitlement should not block a payer's upload.
-  const isProUser = usage?.hasPaidAccessOptimistic ?? false;
-
-  const apiKeys = useSettings();
-  const {
-    openaiApiKey,
-    groqApiKey,
-    xaiApiKey,
-    mistralApiKey,
-    geminiApiKey,
-    tinfoilApiKey,
-    deepgramApiKey,
-    assemblyaiApiKey,
-    customTranscriptionApiKey,
-  } = apiKeys;
   const policyState = usePolicySnapshot();
-
-  const {
-    useLocalWhisper,
-    whisperModel,
-    localTranscriptionProvider,
-    parakeetModel,
-    cohereModel,
-    cloudTranscriptionProvider,
-    cloudTranscriptionModel,
-    cloudTranscriptionBaseUrl,
-    cloudTranscriptionMode,
-    transcriptionMode,
-    remoteTranscriptionUrl,
-    remoteTranscriptionModel,
-  } = useSettingsStore(
-    useShallow((settings) =>
-      selectResolvedUploadTranscription(selectPolicyEffectiveSettings(settings, policyState))
-    )
-  );
   const uploadAllowedByPolicy = useTranscriptionContextAllowed("upload");
+  const uploadChoiceRefusal = useTranscriptionChoiceRefusal("upload");
+  // The org's upload switch, which the banner explains and the inputs follow.
+  const uploadFeatureAllowed = isAudioFeatureAllowed(policyState, "upload");
+  const uploadRestrictionId = useId();
+  const uploadRestrictionDescription = uploadFeatureAllowed ? undefined : uploadRestrictionId;
 
-  const setUploadTranscriptionMode = useSettingsStore((s) => s.setUploadTranscriptionMode);
-  const setUploadCloudTranscriptionMode = useSettingsStore(
-    (s) => s.setUploadCloudTranscriptionMode
-  );
-  const setUploadUseLocalWhisper = useSettingsStore((s) => s.setUploadUseLocalWhisper);
-
-  const cortiClientId = useSettingsStore((s) => s.cortiClientId);
-  const cortiClientSecret = useSettingsStore((s) => s.cortiClientSecret);
-  const cortiEnvironment = useSettingsStore((s) => s.cortiEnvironment);
-  const cortiTenant = useSettingsStore((s) => s.cortiTenant);
   const preferredLanguage = useSettingsStore((s) => s.preferredLanguage);
-  const isCloudCleanup = useSettingsStore((settings) =>
-    selectIsCloudCleanupMode(selectPolicyEffectiveSettings(settings, policyState))
-  );
-  const effectiveCleanupModel = useSettingsStore((settings) => {
-    const effectiveSettings = selectPolicyEffectiveSettings(settings, policyState);
-    return selectIsCloudCleanupMode(effectiveSettings) ? "" : effectiveSettings.cleanupModel;
-  });
   const useCleanupModel = useSettingsStore((s) => s.useCleanupModel);
-  const enterpriseTranscriptionSetupMode = useSettingsStore(
-    (s) => s.enterpriseTranscriptionSetupMode
-  );
-  const managedActive =
-    useManagedScopeResolution("transcription", enterpriseTranscriptionSetupMode).kind === "managed";
-
-  const isOpenWhisprCloud =
-    isSignedIn && cloudTranscriptionMode === "openwhispr" && !useLocalWhisper;
-
-  // Mode detection
-  const isSelfHosted = transcriptionMode === "self-hosted" && !useLocalWhisper;
-  const isByok = !useLocalWhisper && !isOpenWhisprCloud;
-
   useEffect(() => {
     return () => {
       if (progressRef.current) clearInterval(progressRef.current);
+      progressCleanupRef.current?.();
     };
   }, []);
 
@@ -333,28 +268,41 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
 
   useEffect(() => {
     // Uploads and URL downloads are a personal flow: scope the folder list
-    // (and the by-name "Videos" destination lookup) to the private space so a
-    // same-named team folder can never capture them.
-    let cancelled = false;
+    // (and the by-name "Videos" destination lookup) to the active workspace's
+    // Private so a same-named team folder can never capture them. Read again
+    // each time main takes a new workspace scope (a switch), keeping a picked
+    // folder while that Private still has it. Once a note is saved, the list
+    // stays on that note's space.
+    let unmounted = false;
+    let latestLoad = 0;
     const loadFolders = async () => {
+      const load = ++latestLoad;
       try {
-        const spaces = (await window.electronAPI.getSpaces?.()) ?? [];
-        const privateSpace = spaces.find((space) => space.kind === "private");
-        const items = (await window.electronAPI.getFolders?.(privateSpace?.id ?? null)) ?? [];
-        if (cancelled) return;
+        const spaceId =
+          noteSpaceIdRef.current ?? (await window.electronAPI.getPrivateSpaceId?.()) ?? null;
+        const items = (await window.electronAPI.getFolders?.(spaceId)) ?? [];
+        if (unmounted || load !== latestLoad) return;
+        setPrivateSpaceId(spaceId);
         setFolders(items);
         const personal = findDefaultFolder(items);
-        if (personal) {
-          setSelectedFolderId(String(personal.id));
-          setBatchFolderId(String(personal.id));
-        }
+        const keepOrDefault = (current: string): string =>
+          items.some((folder) => String(folder.id) === current)
+            ? current
+            : personal
+              ? String(personal.id)
+              : "";
+        setSelectedFolderId(keepOrDefault);
+        setBatchFolderId(keepOrDefault);
       } catch (error) {
-        if (!cancelled) console.error("Failed to load upload folders:", error);
+        if (!unmounted) console.error("Failed to load upload folders:", error);
       }
     };
+    loadFoldersRef.current = loadFolders;
     void loadFolders();
+    const stopReloading = onWorkspaceScopePublished(() => void loadFolders());
     return () => {
-      cancelled = true;
+      unmounted = true;
+      stopReloading();
     };
   }, []);
 
@@ -409,6 +357,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   };
 
   const handleBrowse = async () => {
+    if (!isAudioFeatureAllowed(usePolicyStore.getState(), "upload")) return;
     if (isRemoteWorkspace) {
       try {
         const files = await chooseAudioFiles();
@@ -448,34 +397,32 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     batch.addFiles(items);
   };
 
-  const handleDrop = async (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(false);
-    const files = e.dataTransfer.files;
+  const handleDroppedFiles = async (files: File[]) => {
+    if (!isAudioFeatureAllowed(usePolicyStore.getState(), "upload")) return;
     if (!files || files.length === 0) return;
     if (isRemoteWorkspace) {
       try {
-        const staged = await stageAudioFiles(Array.from(files));
+        const staged = await stageAudioFiles(files);
         if (!mountedRef.current) {
           const captured = workspace();
-          await Promise.allSettled(staged.map((file) => captured.releaseUpload(file.fileId)));
+          await Promise.allSettled(staged.map((f) => captured.releaseUpload(f.fileId)));
           return;
         }
         if (staged.length === 1 && !batch.isProcessing && !batch.hasQueue) {
           setFile({ ...staged[0], size: formatFileSize(staged[0].sizeBytes) });
           setState("selected");
           setError(null);
-        } else batch.addFiles(staged);
+        } else if (staged.length > 0) {
+          batch.addFiles(staged);
+        }
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
       }
       return;
     }
-
     const validFiles: Array<{ name: string; path: string; sizeBytes: number }> = [];
     const skippedNames: string[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const f = files[i];
+    for (const f of files) {
       if (!isSupportedUploadFile(f.name)) {
         skippedNames.push(f.name);
         continue;
@@ -527,6 +474,12 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     setDiarizationWarning(false);
     setSpeakerMatchingWarning(false);
     setNoteId(null);
+    // The next upload files into the active workspace's Private again, which a switch made while
+    // the note was open may have changed.
+    if (noteSpaceIdRef.current != null) {
+      noteSpaceIdRef.current = null;
+      void loadFoldersRef.current();
+    }
     setError(null);
     setProgress(0);
     setChunkProgress(null);
@@ -539,17 +492,48 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
 
   const cancelTranscription = () => {
     uploadAbortRef.current?.abort(NIMI_USER_CANCEL);
-    activeRequestIdRef.current = null;
+    if (activeRequestIdRef.current) {
+      window.electronAPI.cancelUploadTranscription?.(activeRequestIdRef.current);
+      activeRequestIdRef.current = null;
+    }
     runIdRef.current++;
     reset();
   };
+  useEffect(() => {
+    return usePolicyStore.subscribe((policy) => {
+      if (!isAudioFeatureDenied(policy, "upload")) return;
+      const active = activeRequestIdRef.current || singleDownloadIdRef.current;
+      runIdRef.current++;
+      if (active) {
+        if (progressRef.current) clearInterval(progressRef.current);
+        progressCleanupRef.current?.();
+        progressCleanupRef.current = null;
+        setState("error");
+        setError(t(uploadRestrictionKey(policy)));
+      }
+      if (activeRequestIdRef.current) {
+        window.electronAPI.cancelUploadTranscription?.(activeRequestIdRef.current);
+        activeRequestIdRef.current = null;
+      }
+      if (singleDownloadIdRef.current)
+        window.electronAPI.cancelUrlDownload(singleDownloadIdRef.current);
+    });
+  }, [t]);
+
   const handleTranscribe = async () => {
     if (!file || batch.isProcessing) return;
+    const policy = usePolicyStore.getState();
+    if (!isAudioFeatureAllowed(policy, "upload")) {
+      setError(t(uploadRestrictionKey(policy)));
+      return;
+    }
     if (
       !isManagedTranscriptionActive() &&
-      !isTranscriptionContextAllowed(usePolicyStore.getState(), getSettings(), "upload")
+      !isTranscriptionContextAllowed(policy, getSettings(), "upload")
     ) {
-      setError(t("common.managedByOrg"));
+      const refusal = transcriptionChoiceRefusal(policy, getSettings(), "upload");
+      setError(t(refusal?.messageKey ?? "common.managedByOrg"));
+      setState("error");
       return;
     }
     const currentFile = file;
@@ -569,12 +553,25 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     progressCleanupRef.current =
       window.electronAPI.onUploadTranscriptionProgress?.((data) => {
         if (data.requestId !== requestId || !data.chunksTotal) return;
+        if (progressRef.current) clearInterval(progressRef.current);
         setChunkProgress({ chunksTotal: data.chunksTotal, chunksCompleted: data.chunksCompleted });
-        setProgress((data.chunksCompleted / data.chunksTotal) * 90);
+        setProgress((prev) => Math.max(prev, (data.chunksCompleted / data.chunksTotal) * 90));
       }) ?? null;
+    progressRef.current = setInterval(() => {
+      setProgress((prev) => {
+        if (prev >= 90) {
+          if (progressRef.current) clearInterval(progressRef.current);
+          return prev;
+        }
+        return prev + Math.random() * 6;
+      });
+    }, 500);
 
     try {
       const diarization = await buildDiarizationSettings();
+      // A Cancel while speaker models download came before the main process had
+      // anything to abort; starting now would send, and bill, the whole upload.
+      if (runId !== runIdRef.current) return;
       const res: FileTranscriptionResult = await transcribeFileWithSpeakers(
         currentFile.fileId ? { fileId: currentFile.fileId } : currentFile.path,
         buildTranscriptionConfig(),
@@ -624,6 +621,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
         if (runId !== runIdRef.current) return;
         if (!noteRes.success || !noteRes.note)
           throw new Error(t("notes.upload.transcriptionFailed"));
+        noteSpaceIdRef.current = noteRes.note.space_id ?? null;
         setNoteId(noteRes.note.id);
         if (currentTempSource) {
           void releaseAudioSource(currentTempSource).catch(() => {});
@@ -671,6 +669,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   };
 
   const handleUrlSubmit = async () => {
+    if (!isAudioFeatureAllowed(usePolicyStore.getState(), "upload")) return;
     const trimmed = urlInput.trim();
     if (!trimmed) return;
 
@@ -772,6 +771,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   };
 
   const handleBatchUrlSubmit = () => {
+    if (!isAudioFeatureAllowed(usePolicyStore.getState(), "upload")) return;
     const { valid, skipped } = parseBatchUrls(urlInput);
     if (valid.length > 0) {
       batch.addUrls(valid);
@@ -788,11 +788,17 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
 
   const startBatchProcessing = async () => {
     if (state === "downloading" || state === "transcribing") return;
+    const policy = usePolicyStore.getState();
+    if (!isAudioFeatureAllowed(policy, "upload")) {
+      setSkippedNotice(t(uploadRestrictionKey(policy)));
+      return;
+    }
     if (
       !isManagedTranscriptionActive() &&
-      !isTranscriptionContextAllowed(usePolicyStore.getState(), getSettings(), "upload")
+      !isTranscriptionContextAllowed(policy, getSettings(), "upload")
     ) {
-      setSkippedNotice(t("common.managedByOrg"));
+      const refusal = transcriptionChoiceRefusal(policy, getSettings(), "upload");
+      setSkippedNotice(t(refusal?.messageKey ?? "common.managedByOrg"));
       return;
     }
     setSkippedNotice(null);
@@ -809,7 +815,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   const handleCreateFolder = async () => {
     const trimmed = newFolderName.trim();
     if (!trimmed) return;
-    const res = await window.electronAPI.createFolder(trimmed);
+    const res = await window.electronAPI.createFolder(trimmed, privateSpaceId);
     if (res.success && res.folder) {
       setFolders((prev) => [...prev, res.folder!]);
       const newId = String(res.folder.id);
@@ -841,6 +847,19 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
         className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-8 shrink-0 my-auto")}
         style={{ animation: "float-up 0.4s ease-out" }}
       >
+        {(!uploadFeatureAllowed || (!uploadAllowedByPolicy && uploadChoiceRefusal)) && (
+          <p
+            id={uploadRestrictionId}
+            role="status"
+            className="mb-5 flex items-center justify-center gap-2 rounded-lg border border-warning/20 bg-warning/8 px-4 py-3 text-sm text-amber-700 dark:bg-warning/10 dark:text-warning/90"
+          >
+            <AlertTriangle
+              aria-hidden="true"
+              className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-warning"
+            />
+            {t(uploadChoiceRefusal?.messageKey ?? uploadRestrictionKey(policyState))}
+          </p>
+        )}
         {state === "idle" && providerError && (
           <div role="alert" className="mb-4 rounded-lg border border-destructive/30 p-3 text-sm">
             <p>{providerError}</p>
@@ -858,11 +877,11 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
             <IdleView
               t={t}
               getActiveModelLabel={getActiveModelLabel}
-              handleDrop={handleDrop}
+              handleDroppedFiles={handleDroppedFiles}
               handleBrowse={handleBrowse}
-              isDragOver={isDragOver}
-              setIsDragOver={setIsDragOver}
               onOpenSettings={onOpenSettings}
+              disabled={!uploadFeatureAllowed}
+              describedBy={uploadRestrictionDescription}
             />
 
             <div className="my-5 flex items-center gap-3">
@@ -873,7 +892,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
               <div className="h-px flex-1 bg-border/70 dark:bg-white/10" />
             </div>
 
-            {urlExpanded ? (
+            {urlExpanded && uploadFeatureAllowed ? (
               <div>
                 <textarea
                   dir="ltr"
@@ -950,16 +969,18 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
                     }
                   }}
                   placeholder={t("notes.upload.urlPlaceholder")}
-                  className="h-11 w-full rounded-full! pl-11 pr-12 text-sm placeholder:text-foreground/45"
+                  disabled={!uploadFeatureAllowed}
+                  aria-describedby={uploadRestrictionDescription}
+                  className="h-11 w-full rounded-full! pl-11 pr-12 text-sm placeholder:text-foreground/45 disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <button
                   onClick={handleUrlSubmit}
-                  disabled={!urlInput.trim()}
+                  disabled={!uploadFeatureAllowed || !urlInput.trim()}
                   aria-label={t("notes.upload.urlSubmit")}
                   className={cn(
                     "absolute right-1.5 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full transition-[filter,transform] duration-100",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
-                    urlInput.trim()
+                    uploadFeatureAllowed && urlInput.trim()
                       ? cn(GRADIENT_CIRCLE, "hover:brightness-110 active:scale-95")
                       : "bg-muted text-muted-foreground"
                   )}
@@ -992,7 +1013,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
               }
             />
 
-            {!batch.isProcessing && batch.queue.some((i) => i.status === "queued") && (
+            {!batch.isProcessing && batch.hasPending && (
               <div className="mt-4 flex flex-col items-center gap-3">
                 {folders.length > 0 && (
                   <FolderSelect
@@ -1096,7 +1117,17 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
         )}
 
         {state === "error" && error && (
-          <ErrorView t={t} error={error} reset={reset} onRetry={handleRetry} />
+          <ErrorView
+            t={t}
+            error={error}
+            reset={reset}
+            onRetry={handleRetry}
+            onOpenSettings={
+              onOpenSettings && !uploadAllowedByPolicy && uploadChoiceRefusal
+                ? () => onOpenSettings("uploadTranscription")
+                : undefined
+            }
+          />
         )}
 
         {(state === "idle" || state === "selected") && (
@@ -1265,29 +1296,22 @@ function NoProviderView({ t, onOpenSettings }: NoProviderViewProps) {
 interface IdleViewProps {
   t: (key: string, options?: Record<string, unknown>) => string;
   getActiveModelLabel: () => string;
-  handleDrop: (e: React.DragEvent) => void;
+  handleDroppedFiles: (files: File[]) => void;
   handleBrowse: () => void;
-  isDragOver: boolean;
-  setIsDragOver: (v: boolean) => void;
   onOpenSettings?: (section: string) => void;
+  disabled: boolean;
+  describedBy?: string;
 }
 
 function IdleView({
   t,
   getActiveModelLabel,
-  handleDrop,
+  handleDroppedFiles,
   handleBrowse,
-  isDragOver,
-  setIsDragOver,
   onOpenSettings,
+  disabled,
+  describedBy,
 }: IdleViewProps) {
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      handleBrowse();
-    }
-  };
-
   return (
     <>
       <div className="flex flex-col items-center gap-2 text-center">
@@ -1302,55 +1326,15 @@ function IdleView({
         />
       </div>
 
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label={t("notes.upload.dropOrBrowse")}
-        onDrop={handleDrop}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setIsDragOver(true);
-        }}
-        onDragLeave={(e) => {
-          e.preventDefault();
-          setIsDragOver(false);
-        }}
-        onClick={handleBrowse}
-        onKeyDown={handleKeyDown}
-        className={cn(
-          "group mt-6 flex cursor-pointer flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center",
-          "transition-[background-color,border-color,transform] duration-200",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
-          isDragOver
-            ? "scale-[1.01] border-primary/60 bg-primary/5 dark:bg-primary/10"
-            : "border-border bg-card/50 hover:border-primary/40 hover:bg-primary/5 dark:border-white/15 dark:bg-surface-2/60 dark:hover:bg-primary/10"
-        )}
-        style={isDragOver ? { animation: "drag-pulse 1.5s ease-in-out infinite" } : undefined}
-      >
-        <span
-          className={cn(
-            "flex h-11 w-11 items-center justify-center rounded-xl transition-colors",
-            isDragOver
-              ? "bg-primary/15 text-primary"
-              : "bg-surface-3 text-foreground/70 group-hover:text-primary"
-          )}
-        >
-          <Upload size={20} />
-        </span>
-        <p
-          className={cn(
-            "mt-4 text-[15px] font-medium",
-            isDragOver ? "text-primary" : "text-foreground"
-          )}
-        >
-          {isDragOver ? t("notes.upload.dropToUpload") : t("notes.upload.dropOrBrowse")}
-        </p>
-        {!isDragOver && (
-          <p className="mt-1 max-w-md text-[13px] leading-relaxed text-foreground/60">
-            {t("notes.upload.supportedFormats")}
-          </p>
-        )}
-      </div>
+      <DropZone
+        label={t("notes.upload.dropOrBrowse")}
+        activeLabel={t("notes.upload.dropToUpload")}
+        hint={t("notes.upload.supportedFormats")}
+        onFiles={handleDroppedFiles}
+        onBrowse={handleBrowse}
+        disabled={disabled}
+        describedBy={describedBy}
+      />
     </>
   );
 }
@@ -1658,9 +1642,10 @@ interface ErrorViewProps {
   error: string;
   reset: () => void;
   onRetry: () => void;
+  onOpenSettings?: () => void;
 }
 
-function ErrorView({ t, error, reset, onRetry }: ErrorViewProps) {
+function ErrorView({ t, error, reset, onRetry, onOpenSettings }: ErrorViewProps) {
   return (
     <div className="flex flex-col gap-4" style={{ animation: "float-up 0.3s ease-out" }}>
       <div className="flex items-start gap-3 rounded-2xl border border-destructive/20 bg-destructive/5 p-4 dark:bg-destructive/10">
@@ -1676,9 +1661,15 @@ function ErrorView({ t, error, reset, onRetry }: ErrorViewProps) {
       </div>
 
       <div className="flex items-center justify-center gap-2">
-        <Button onClick={onRetry} className={PRIMARY_ACTION_CLASS}>
-          {t("notes.upload.retry")}
-        </Button>
+        {onOpenSettings ? (
+          <Button onClick={onOpenSettings} className={PRIMARY_ACTION_CLASS}>
+            {t("notes.upload.noProviderAction")}
+          </Button>
+        ) : (
+          <Button onClick={onRetry} className={PRIMARY_ACTION_CLASS}>
+            {t("notes.upload.retry")}
+          </Button>
+        )}
         <Button variant="ghost" onClick={reset} className={SECONDARY_ACTION_CLASS}>
           {t("notes.upload.startOver")}
         </Button>

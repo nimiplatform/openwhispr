@@ -238,8 +238,11 @@ class VectorIndex {
     });
     if (generation !== this.generation) throw incompatible();
   }
-  async searchConversations(query, limit = 10, options = {}) {
+  async searchConversations(query, limit = 10, optionsOrIds = {}) {
     if (!this.isReady()) return null;
+    const isArrayArg = Array.isArray(optionsOrIds) || optionsOrIds === null;
+    const options = isArrayArg ? {} : optionsOrIds || {};
+    const conversationIds = isArrayArg ? optionsOrIds : options.conversationIds || null;
     const result = await this.embeddings.embedText(query, {
       ...options,
       purpose: "retrieval-query",
@@ -251,6 +254,9 @@ class VectorIndex {
       query: result.vectors[0],
       limit: limit * 3,
       with_payload: true,
+      ...(conversationIds
+        ? { filter: { must: [{ key: "conversation_id", match: { any: conversationIds } }] } }
+        : {}),
     });
     await context.assert();
     const scores = new Map();

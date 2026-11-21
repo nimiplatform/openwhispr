@@ -48,8 +48,12 @@ async function boot(t, { scope = null, activeWorkspaceId = null, readScope } = {
   let stop = () => {};
   t.after(() => stop());
   const events = windowEvents();
-  const calls = { policy: [], config: [] };
+  const calls = { policy: [], config: [], clears: [] };
   let onScopeChanged = null;
+  // Main resolves the effective policy for the scope it holds.
+  let mainScope = scope;
+  let revision = 0;
+  let lastGeneration = scope?.authGeneration ?? 0;
   const electronAPI = {
     getAppVersion: async () => ({ version: "1.10.0" }),
     getActiveAccountScope: readScope ?? (async () => scope),
@@ -59,15 +63,31 @@ async function boot(t, { scope = null, activeWorkspaceId = null, readScope } = {
         onScopeChanged = null;
       };
     },
-    getWorkspacePolicy: async (accountId, authGeneration) => {
-      calls.policy.push([accountId, authGeneration]);
+    getEffectivePolicy: async () => {
+      revision += 1;
+      if (!mainScope) {
+        return {
+          success: true,
+          status: "unmanaged",
+          revision,
+          accountId: null,
+          authGeneration: (lastGeneration += 1),
+          managed: false,
+          policy: null,
+          deviceReady: true,
+        };
+      }
+      lastGeneration = mainScope.authGeneration;
+      calls.policy.push([mainScope.accountId, mainScope.authGeneration]);
       return {
         success: true,
-        revision: calls.policy.length,
-        accountId,
-        authGeneration,
+        status: "managed",
+        revision,
+        accountId: mainScope.accountId,
+        authGeneration: mainScope.authGeneration,
         managed: true,
         policy,
+        deviceReady: true,
       };
     },
     getManagedEnterpriseConfig: async (accountId, workspaceId, authGeneration) => {
@@ -81,7 +101,9 @@ async function boot(t, { scope = null, activeWorkspaceId = null, readScope } = {
         config: null,
       };
     },
-    clearManagedEnterpriseIdentity: async () => {},
+    clearManagedEnterpriseIdentity: async (options) => {
+      calls.clears.push(options);
+    },
   };
   const { storage } = installBrowserGlobals(t, {
     initialStorage: activeWorkspaceId ? { activeWorkspaceId } : {},
@@ -100,7 +122,10 @@ async function boot(t, { scope = null, activeWorkspaceId = null, readScope } = {
     calls,
     events,
     stop,
-    broadcast: (next) => onScopeChanged?.(next),
+    broadcast: (next) => {
+      mainScope = next;
+      onScopeChanged?.(next);
+    },
     listeningForBroadcasts: () => onScopeChanged !== null,
     // Browser semantics: the other window's write has landed before the event fires here.
     setActiveWorkspace: (id) => {
@@ -116,10 +141,10 @@ test("a sandboxed window hydrates policy and refreshes it for a new credential g
   assert.deepEqual(h.calls.policy, [["account-a", 1]]);
   assert.deepEqual(h.calls.config, []);
   h.broadcast({ accountId: "account-a", authGeneration: 2 });
-  await waitFor(() => h.calls.policy.length === 2, "generation 2");
+  await waitFor(() => h.usePolicyStore.getState().authGeneration === 2, "generation 2");
   assert.deepEqual(h.calls.policy.at(-1), ["account-a", 2]);
   h.broadcast(null);
-  assert.equal(h.usePolicyStore.getState().status, "idle");
+  await waitFor(() => h.usePolicyStore.getState().status === "unmanaged", "sign-out");
   assert.equal(h.useEnterpriseIdentityStore.getState().status, "idle");
   assert.equal(h.useEnterpriseIdentityStore.getState().accountId, null);
 });
@@ -132,10 +157,9 @@ test("broadcasts hydrate policy without enabling an App-owned provider configura
   await waitFor(() => h.usePolicyStore.getState().status === "managed", "policy");
   h.setActiveWorkspace("workspace-a");
   assert.deepEqual(h.calls.config, []);
-  assert.equal(h.events.count("storage"), 0);
 });
 
-test("a late boot read cannot overwrite a newer broadcast", async (t) => {
+test("a broadcast that lands while the boot read is in flight is not overwritten by it", async (t) => {
   let resolveRead;
   const h = await boot(t, {
     readScope: () =>

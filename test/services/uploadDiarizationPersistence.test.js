@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
+
 // The renderer asks the Host to commit the captured result under the same request ID.
 // Actual transactional persistence is covered by the Nimi upload Host tests.
 async function waitForQueueSettled(store, timeoutMs = 5000) {
@@ -59,9 +60,11 @@ for (const source of ["file", "url"])
         mockModules: {
           "/nimiClient":
             "export const runNimiRequest=(...args)=>globalThis.__uploadRequest(...args);export const invokeNimiBusiness=runNimiRequest;",
-          "./settingsStore": "export const getSettings=()=>({});",
-          "./policyStore": "export const usePolicyStore={getState:()=>({})};",
-          "./policyRules": "export const isNimiBusinessAIAllowed=()=>true;",
+          "/settingsStore":
+            "export const getSettings=()=>({});export const useSettingsStore={getState:()=>({})};",
+          "./policyStore": "export const usePolicyStore={getState:()=>({}),subscribe:()=>()=>{}};",
+          "./policyRules":
+            "export const isNimiBusinessAIAllowed=()=>true;export const isAudioFeatureAllowed=()=>true;export const isAudioFeatureDenied=()=>false;",
         },
       });
       const store = await vite.ssrLoadModule("/stores/batchQueueStore.ts");

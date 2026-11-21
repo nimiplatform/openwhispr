@@ -45,6 +45,8 @@ async function loadStore(t, storedNote = STORED_NOTE) {
         export default {
           processText: async (text, model, agentName, config) => {
             globalThis.__processTextCalls.push({ text, model, config });
+            const queued = globalThis.__processTextErrors?.shift();
+            if (queued) throw queued;
             if (globalThis.__processTextError) throw globalThis.__processTextError;
             return globalThis.__processTextResult ?? "# Notes\\n- decided things";
           },
@@ -65,6 +67,7 @@ async function loadStore(t, storedNote = STORED_NOTE) {
     delete globalThis.__processTextCalls;
     delete globalThis.__processTextResult;
     delete globalThis.__processTextError;
+    delete globalThis.__processTextErrors;
     delete globalThis.__generatedTitle;
     delete globalThis.__titleRequests;
     delete globalThis.__titleStep;
@@ -72,7 +75,7 @@ async function loadStore(t, storedNote = STORED_NOTE) {
   });
 
   const store = await vite.ssrLoadModule("/stores/actionProcessingStore.ts");
-  return { store, calls, updates };
+  return { store, calls, updates, vite };
 }
 
 async function waitFor(predicate, label) {
@@ -82,6 +85,92 @@ async function waitFor(predicate, label) {
   }
   throw new Error(`timed out waiting for ${label}`);
 }
+
+test("AI Summary generates from meeting or personal material with the detailed template and stable identity", async (t) => {
+  const { BUILTIN_ACTIONS, GENERATE_NOTES_KEY, LEGACY_DETAILED_NOTES } =
+    await import("../../src/helpers/builtinActions.js");
+  const { compileTemplatePrompt } = await import("../../src/helpers/templatePrompts.js");
+  const { store, calls, updates } = await loadStore(t);
+  const builtin = BUILTIN_ACTIONS.find((action) => action.translationKey === GENERATE_NOTES_KEY);
+  const action = {
+    ...builtin,
+    id: 1,
+    translation_key: GENERATE_NOTES_KEY,
+    client_id: GENERATE_NOTES_KEY,
+  };
+  for (const isMeetingNote of [true, false]) {
+    const noteId = isMeetingNote ? 801 : 802;
+    const input = isMeetingNote
+      ? "## Meeting Transcript\nAlice: I will send the Acme proposal by Friday."
+      : "Acme proposal: send by Friday. Budget $250,000.";
+    store.runBackgroundAction(
+      noteId,
+      input,
+      "material-hash",
+      action,
+      { modelId: "gpt-4.1", isCloudMode: true, isMeetingNote },
+      LABELS
+    );
+    await waitFor(() => updates.some((update) => update.noteId === noteId), "summary save");
+    assert.equal(calls.at(-1).text, input);
+    assert.equal(
+      calls.at(-1).config.systemPrompt,
+      compileTemplatePrompt(
+        { ...LEGACY_DETAILED_NOTES, translation_key: LEGACY_DETAILED_NOTES.translationKey },
+        { isMeetingNote }
+      )
+    );
+    assert.equal(updates.at(-1).payload.enhancement_template_id, GENERATE_NOTES_KEY);
+  }
+  globalThis.__processTextResult = "NOTHING_TO_SUMMARIZE";
+  store.runBackgroundAction(
+    803,
+    "Hello. Testing.",
+    "empty-hash",
+    action,
+    { modelId: "gpt-4.1", isCloudMode: true, isMeetingNote: true },
+    LABELS
+  );
+  let notices = [];
+  await waitFor(() => (notices = store.consumeErrorEvents()).length > 0, "empty material notice");
+  assert.equal(notices[0].messageKey, "notes.actions.errors.nothingToSummarize");
+  assert.equal(
+    updates.some((update) => update.noteId === 803),
+    false
+  );
+});
+
+test("templates and summary actions carry source fidelity once, apart from the material and the saved summary", async (t) => {
+  const { SOURCE_FIDELITY_RULE } = await import("../../src/helpers/sourceFidelity.js");
+  const { BUILTIN_ACTIONS } = await import("../../src/helpers/builtinActions.js");
+  const { store, calls, updates } = await loadStore(t);
+  const material = "## Meeting Transcript\nAlice: Not approved; Bob will check this weekend.";
+  const summary = "## Current Summary\n- Bob will check this weekend; not approved yet.";
+  const reply = "- Not approved yet. Bob will check this weekend.";
+  globalThis.__processTextResult = reply;
+
+  for (const key of ["generateNotes", "shorten", "lengthen"]) {
+    const builtin = BUILTIN_ACTIONS.find((action) => action.translationKey.endsWith(`.${key}`));
+    for (const fromSummary of [false, true]) {
+      const noteId = 100 + updates.length;
+      const input = builtin.kind === "action" && fromSummary ? summary : material;
+      store.runBackgroundAction(
+        noteId,
+        input,
+        `hash-${noteId}`,
+        { ...builtin, id: noteId, translation_key: builtin.translationKey },
+        { modelId: "gpt-4.1", isCloudMode: true, isMeetingNote: true, fromSummary },
+        LABELS
+      );
+      await waitFor(() => updates.some((update) => update.noteId === noteId), "the summary save");
+
+      assert.equal(calls.at(-1).config.systemPrompt.split(SOURCE_FIDELITY_RULE).length - 1, 1);
+      assert.equal(calls.at(-1).text, input, "the instructions stay separate from source material");
+      assert.equal(updates.at(-1).payload.enhanced_content, reply, "only model output is saved");
+      assert.equal(updates.at(-1).payload.content, undefined, "personal notes are unchanged");
+    }
+  }
+});
 
 test("note formatting asks for enough output tokens to hold a long meeting summary", async (t) => {
   const { store, calls, updates } = await loadStore(t);
@@ -296,15 +385,103 @@ test("a cut-off or empty rewrite reports a notes error, not the dictation one pr
   assert.equal(updates.length, 0);
 });
 
+// A reasoning model at its default effort can spend the whole notes budget
+// thinking before it writes a word: GLM-5.3 on Ollama Cloud returned no notes on
+// every real meeting at 4096 tokens, and wrote them with a bigger cap (#2008).
+const ranOutThinking = async () => {
+  const { emptyResponseError } = await import("../../src/services/ai/chatRequestBody.ts");
+  return emptyResponseError("OpenAI", { systemPrompt: "Summarize" }, true);
+};
+
+// The reporter's route: GLM-5.3 on Ollama Cloud through a Custom endpoint, where
+// Settings shows "Disable thinking output".
+const CUSTOM_ROUTE_RUN = { modelId: "glm-5.3", isCloudMode: false, isMeetingNote: true };
+async function useNoteFormattingRoute(vite, provider = "custom", model = "glm-5.3") {
+  const { setResolvedLLMConfig } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  setResolvedLLMConfig("noteFormatting", { mode: "providers", provider, model });
+}
+
+test("a notes reply cut off before any answer surfaces outputSpentThinking without looping", async (t) => {
+  const { store, calls } = await loadStore(t);
+  const transcript = "## Meeting Transcript\nAlice: we agreed to ship on Friday.";
+  globalThis.__processTextError = await ranOutThinking();
+
+  store.runBackgroundAction(
+    21,
+    transcript,
+    "hash",
+    ACTION,
+    { modelId: "glm-5.3", isCloudMode: true, isMeetingNote: true },
+    LABELS
+  );
+  let events = [];
+  await waitFor(() => (events = store.consumeErrorEvents()).length > 0, "the error");
+
+  assert.equal(calls.length, 1);
+  assert.equal(events[0].messageKey, "notes.actions.errors.outputSpentThinking");
+  assert.equal(events[0].settingsTarget, "noteFormatting");
+});
+
+test("a reply cut off when its request already had room for reasoning is not sent again, and shows the cut-off error", async (t) => {
+  const { store, calls } = await loadStore(t);
+  const { truncatedOutputError } = await import("../../src/services/ai/chatRequestBody.ts");
+  // OpenAI's own reasoning models get that room on the first request, so their
+  // cut-off carries no retry code.
+  globalThis.__processTextError = truncatedOutputError(
+    "Model ran out of output tokens before producing a response"
+  );
+
+  store.runBackgroundAction(
+    29,
+    "## Meeting Transcript\nAlice: we agreed to ship on Friday.",
+    "hash",
+    ACTION,
+    { modelId: "gpt-5.6-terra", isCloudMode: true, isMeetingNote: true },
+    LABELS
+  );
+
+  let events = [];
+  await waitFor(() => (events = store.consumeErrorEvents()).length > 0, "the error");
+  assert.equal(calls.length, 1, "no second request with the same cap");
+  // Settings hides Disable thinking output for these models; their request never sends it.
+  assert.equal(events[0].messageKey, "notes.actions.errors.outputTruncated");
+  assert.equal(events[0].settingsTarget, undefined);
+});
+
+test("a run cancelled while its first reply comes back is not retried", async (t) => {
+  const { store, calls, updates } = await loadStore(t);
+  let fail;
+  globalThis.__processTextResult = new Promise((resolve, reject) => {
+    fail = reject;
+  });
+
+  store.runBackgroundAction(
+    26,
+    "## Meeting Transcript\nAlice: we agreed to ship on Friday.",
+    "hash",
+    ACTION,
+    { modelId: "glm-5.3", isCloudMode: true, isMeetingNote: true },
+    LABELS
+  );
+  await waitFor(() => calls.length === 1, "provider start");
+  store.cancelAction(26);
+  fail(await ranOutThinking());
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  assert.equal(calls.length, 1, "no paid 25k request for a cancelled run");
+  assert.deepEqual(updates, []);
+  assert.deepEqual(store.consumeErrorEvents(), []);
+});
+
 test("a summary action on a note without a summary writes one from the transcript, and tracks it for staleness", async (t) => {
   const { store, calls, updates } = await loadStore(t);
   const action = {
     id: 6,
-    client_id: "tldr",
+    client_id: "notes.actions.builtin.lengthen",
     kind: "action",
     output: "summary",
-    name: "TL;DR",
-    prompt: "Add a TL;DR.",
+    name: "Make notes longer",
+    prompt: "Add supported detail.",
   };
 
   store.runBackgroundAction(
@@ -317,7 +494,7 @@ test("a summary action on a note without a summary writes one from the transcrip
   );
 
   await waitFor(() => updates.length > 0, "the note to be written");
-  assert.match(calls[0].config.systemPrompt, /no AI summary yet[\s\S]*Add a TL;DR\.$/);
+  assert.match(calls[0].config.systemPrompt, /no AI summary yet[\s\S]*Add supported detail\.$/);
   assert.equal(calls[0].text, "## Meeting Transcript\nAlice: we ship Friday.");
   assert.equal(calls[0].config.requireCompleteOutput, undefined, "nothing to lose yet");
   assert.deepEqual(Object.keys(updates[0].payload), [
@@ -354,6 +531,7 @@ test("a run hands Undo the summary fields it overwrote, and the title when it re
     LABELS
   );
   await waitFor(() => updates.length === 1, "the rewrite to be written");
+  // A summary to put back is a plain set, never a clear.
   assert.deepEqual(store.consumeAppliedEvents(), [
     { noteId: 15, action: shorten, previous: summaryFields },
   ]);
@@ -373,9 +551,9 @@ test("a run hands Undo the summary fields it overwrote, and the title when it re
   assert.deepEqual(previous, { ...summaryFields, title: STORED_NOTE.title });
 });
 
-test("Undo of a first summary clears it with an empty string, which sync can't ignore", async (t) => {
-  // The API keeps its copy when a push sends null (COALESCE), so a null here
-  // would bring the undone summary back on the next pull.
+test("Undo of a first summary is an explicit clear, which syncs to every device", async (t) => {
+  // A blank without clear_fields stays local, so the undone summary would come
+  // back on the next pull and stay on teammates' devices.
   const { store, updates } = await loadStore(t, {
     title: "Untitled Note",
     enhanced_content: null,
@@ -393,11 +571,12 @@ test("Undo of a first summary clears it with an empty string, which sync can't i
   );
   await waitFor(() => updates.length === 1, "the first summary to be written");
   const [{ previous }] = store.consumeAppliedEvents();
-  assert.equal(previous.enhanced_content, "");
+  assert.equal(previous.enhanced_content, null);
+  assert.deepEqual(previous.clear_fields, ["enhanced_content"]);
 });
 
 test("a write the database refused offers no Undo and reports the failure", async (t) => {
-  const { store, updates } = await loadStore(t);
+  const { store } = await loadStore(t);
   globalThis.__updateNoteFails = true;
   store.runBackgroundAction(
     17,
@@ -413,6 +592,24 @@ test("a write the database refused offers no Undo and reports the failure", asyn
   assert.deepEqual(store.consumeAppliedEvents(), []);
 });
 
+test("an action that finishes after its note was removed writes nothing and reports nothing", async (t) => {
+  const { store, updates } = await loadStore(t);
+  globalThis.window.electronAPI.getNote = async () => null;
+  globalThis.__updateNoteFails = true;
+  store.runBackgroundAction(
+    41,
+    "notes",
+    "hash-41",
+    ACTION,
+    { modelId: "gpt-4.1", isCloudMode: true, isMeetingNote: false },
+    LABELS
+  );
+  await waitFor(() => !store.useActionProcessingStore.getState().noteStates[41], "the run to end");
+  assert.deepEqual(updates, []);
+  assert.deepEqual(store.consumeErrorEvents(), []);
+  assert.deepEqual(store.consumeAppliedEvents(), []);
+});
+
 test("material with nothing to summarize leaves the note as it was and says so", async (t) => {
   const { store, calls, updates } = await loadStore(t);
   globalThis.__generatedTitle = "Should not be asked for";
@@ -423,6 +620,8 @@ test("material with nothing to summarize leaves the note as it was and says so",
     "```markdown\nNOTHING_TO_SUMMARIZE\n```",
     "Only greetings were exchanged.\n\nNOTHING_TO_SUMMARIZE",
     "<think>Just hellos.</think>\nNOTHING_TO_SUMMARIZE",
+    // Gemma 4 E4B without thinking spells it this way for an empty recording.
+    "Nothing_TO_SUMMARIZE",
   ];
   for (const [index, reply] of replies.entries()) {
     const noteId = 18 + index;
@@ -486,4 +685,41 @@ test("a summary that merely contains the marker is still saved", async (t) => {
     assert.equal(updates[index].payload.enhanced_content, reply);
   }
   assert.deepEqual(store.consumeErrorEvents(), []);
+});
+
+test("cancelling a summary action before a provider returns keeps the saved summary and Undo queue unchanged", async (t) => {
+  const { store, calls, updates } = await loadStore(t);
+  let finish;
+  globalThis.__processTextResult = new Promise((resolve) => {
+    finish = resolve;
+  });
+  store.runBackgroundAction(
+    120,
+    "## Current Summary\nOriginal",
+    "hash",
+    { kind: "action", name: "Shorten", prompt: "Revise" },
+    { isCloudMode: true, fromSummary: true },
+    LABELS
+  );
+  await waitFor(() => calls.length === 1, "provider start");
+  store.cancelAction(120);
+  finish("A late reply");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(updates, []);
+  assert.deepEqual(store.consumeAppliedEvents(), []);
+});
+
+test("a note action with empty modelId routes to Nimi AI rather than refusing for missing local model", async (t) => {
+  const { store, calls, updates } = await loadStore(t);
+  store.runBackgroundAction(
+    803,
+    "Some notes",
+    "hash",
+    ACTION,
+    { modelId: "", isCloudMode: false },
+    LABELS
+  );
+  await waitFor(() => updates.length > 0, "Nimi AI enhanced note");
+  assert.equal(calls.length, 1);
+  assert.equal(store.useActionProcessingStore.getState().errorEvents.length, 0);
 });

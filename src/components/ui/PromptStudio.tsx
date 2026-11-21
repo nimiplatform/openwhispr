@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
+import { useRegistryVersion } from "../../hooks/useRegistryVersion";
 import { SettingsTabActiveContext } from "./settingsTabActivity";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
@@ -23,6 +24,7 @@ interface PromptStudioProps {
 }
 
 export default function PromptStudio({ className = "", kind = "cleanup" }: PromptStudioProps) {
+  useRegistryVersion();
   const { t } = useTranslation();
   const tabActive = useContext(SettingsTabActiveContext);
   const [activeTab, setActiveTab] = useState<"current" | "edit" | "test">("current");

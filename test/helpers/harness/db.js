@@ -36,6 +36,14 @@ const { installElectronStub, setUserDataDir } = require("./electronStub.js");
 installElectronStub();
 const DatabaseManager = require("../../../src/helpers/database.js");
 
+const openManagers = new Set();
+const origInitDatabase = DatabaseManager.prototype.initDatabase;
+DatabaseManager.prototype.initDatabase = function trackedInitDatabase(...args) {
+  const result = origInitDatabase.apply(this, args);
+  if (this.db) openManagers.add(this);
+  return result;
+};
+
 // A real DatabaseManager over a private tmpdir. Returns null when the caller
 // must bail because skipOrFail marked the test skipped.
 function createDb(t) {
@@ -64,10 +72,17 @@ function createDb(t) {
   }
 
   t.after(() => {
-    try {
-      db.db?.close();
-    } catch {
-      // an already-closed handle must not mask the test's own failure
+    const normalizedRoot = path.resolve(userDataDir).toLowerCase();
+    for (const manager of [...openManagers]) {
+      const dbFile = typeof manager.db?.name === "string" ? path.resolve(manager.db.name).toLowerCase() : "";
+      if (manager === db || dbFile.startsWith(normalizedRoot)) {
+        try {
+          if (manager.db?.open) manager.db.close();
+        } catch {
+          // an already-closed handle must not mask the test's own failure
+        }
+        openManagers.delete(manager);
+      }
     }
     fs.rmSync(userDataDir, { recursive: true, force: true });
   });

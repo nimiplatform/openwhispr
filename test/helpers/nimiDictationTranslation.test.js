@@ -19,6 +19,7 @@ async function translationMethod(settings, translate) {
     getSettings: () => settings,
     getAgentName: () => "Aria",
     getDictionaryHintWords: () => [],
+    getLlmDictionaryWords: () => [],
     resolvePrompt: () => "translate",
     getLanguageLabel: (value) => value,
     shouldRunTranslateStep: (source, target) => source !== target,

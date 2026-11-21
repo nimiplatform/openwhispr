@@ -16,6 +16,7 @@ async function createOnboardingRenderer(t, platform = "linux") {
     noExternal: ["react-i18next"],
     mockModules: {
       "react-i18next": `
+        export const initReactI18next = { type: "3rdParty", init() {} };
         export function useTranslation() {
           return { t(key) { return key; } };
         }
@@ -113,6 +114,21 @@ test("Linux onboarding exposes labelled minimize, maximize, and close controls i
   }
 });
 
+test("Back can be shown and held inert, so the footer stays put while onboarding finishes", async (t) => {
+  const vite = await createOnboardingRenderer(t);
+  const { default: OnboardingShell } = await vite.ssrLoadModule(
+    "/components/onboarding/OnboardingShell.tsx"
+  );
+  const back = (props) =>
+    renderToStaticMarkup(
+      React.createElement(OnboardingShell, { onBack: () => {}, ...props }, React.createElement("div"))
+    ).match(/<button[^>]*aria-label="common\.back"[^>]*>/)?.[0];
+
+  assert.ok(back({}), "Back is shown");
+  assert.doesNotMatch(back({}), /\sdisabled=""/);
+  assert.match(back({ backDisabled: true }), /\sdisabled=""/);
+});
+
 test("a denied microphone exposes the existing Linux settings recovery", async (t) => {
   const vite = await createOnboardingRenderer(t);
   const { default: CompactPermissionsStep } = await vite.ssrLoadModule(
@@ -160,6 +176,49 @@ test("Linux onboarding shows paste-tool installation and recheck guidance", asyn
   assert.match(markup, /sudo apt install xdotool/);
   assert.match(markup, />pasteToolsInfo.recheck<\/button>/);
   assertGuidancePrecedesActions(markup, "sudo apt install xdotool");
+});
+
+// COSMIC pastes into other apps without wtype, but terminals like Warp only take
+// the Ctrl+Shift+V that wtype sends there.
+test("COSMIC onboarding recommends wtype for terminals until it is installed", async (t) => {
+  const vite = await createOnboardingRenderer(t);
+  const { default: CompactPermissionsStep } = await vite.ssrLoadModule(
+    "/components/onboarding/CompactPermissionsStep.tsx"
+  );
+
+  const render = (hasWtype, available = true) =>
+    renderToStaticMarkup(
+      React.createElement(CompactPermissionsStep, {
+        permissions: permissions({
+          pasteToolsInfo: {
+            platform: "linux",
+            available,
+            method: available ? "uinput" : null,
+            requiresPermission: false,
+            isWayland: true,
+            isWlroots: false,
+            isCosmic: true,
+            hasWtype,
+            recommendedInstall: available ? undefined : "xdotool",
+          },
+        }),
+        systemAudio,
+        onContinue: noop,
+      })
+    );
+
+  const missing = render(false);
+  assert.match(missing, /pasteToolsInfo\.wtypeCosmicTerminalsDescription/);
+  assert.match(missing, /sudo apt install wtype/);
+  assert.doesNotMatch(missing, /pasteToolsInfo\.withoutToolPrefix/);
+  assertGuidancePrecedesActions(missing, "sudo apt install wtype");
+
+  assert.doesNotMatch(render(true), /sudo apt install wtype/);
+
+  // With nothing pasting at all, wtype alone would only fix terminals.
+  const unavailable = render(false, false);
+  assert.match(unavailable, /sudo apt install xdotool/);
+  assert.doesNotMatch(unavailable, /wtypeCosmicTerminalsDescription/);
 });
 
 test("permissions offers Back ahead of Continue and gates Continue on microphone access", async (t) => {

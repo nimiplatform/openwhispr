@@ -57,7 +57,7 @@ test("Prompt Studio uses Nimi configuration, immutable drafts and request cancel
           if (id === "\0prompt-test-language")
             return "export const getLanguageLabel=x=>x; export const getLanguageInstruction=x=>x?'Language: '+x:'';";
           if (id === "\0prompt-test-dictionary")
-            return "export const getDictionaryHintWords=s=>s.customDictionary;";
+            return "export const getDictionaryHintWords=s=>s.customDictionary;export const splitSharedDictionaryWords=w=>({personal:w,shared:[]});";
           if (id === "\0prompt-test-i18n")
             return "export const normalizeUiLanguage=x=>x;export default {getFixedT:()=>((k,o)=>o.defaultValue)};";
         },

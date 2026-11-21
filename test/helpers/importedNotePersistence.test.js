@@ -240,6 +240,7 @@ test("soft deletion and transaction rollback retain media; permanent deletion re
         audioPath: "imports/" + id + "/audio.wav",
       },
     });
+    database.markNoteSynced(saved.note.id, "cloud-retire", "2026-11-01T00:00:00.000Z");
     database.deleteNote(saved.note.id);
     assert.equal(fs.existsSync(directory), true);
     assert.throws(
@@ -328,6 +329,7 @@ test("meeting words, actual recognition and multiple owned capture sessions surv
     const saved = reopened.getNote(note.id);
     assert.equal(JSON.parse(saved.transcript)[0].recognition.transcript.text, "实际输出");
     assert.equal(saved.source_media.recordings.length, 2);
+    reopened.markNoteSynced(note.id, "cloud-meeting", "2026-11-01T00:00:00.000Z");
     reopened.deleteNote(note.id);
     assert.ok(directories.every((directory) => fs.existsSync(directory)));
     assert.throws(() => reopened.saveMeetingNoteResult(note.id, []), /unavailable/);

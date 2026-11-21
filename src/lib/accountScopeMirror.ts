@@ -1,31 +1,24 @@
 import { useEnterpriseIdentityStore } from "../stores/enterpriseIdentityStore";
-import { usePolicyStore } from "../stores/policyStore";
-import { ACTIVE_WORKSPACE_KEY, refreshManagedEnterpriseIdentity } from "../stores/workspaceStore";
+import { refreshEffectivePolicy } from "../stores/policyStore";
 import type { ActiveAccountScope } from "../types/electron";
 
 /**
- * Hydrates the workspace policy and managed enterprise identity in a window
- * that cannot resolve its own session. The dictation window is sandboxed with
- * web security enforced, so Better Auth's cross-origin session fetch fails
- * there and the session-driven hydration in useAuth never runs. The control
- * panel validates the session and the main process persists that scope; this
- * mirrors it back over IPC, both the value at boot and every later change
- * (re-validation under a new credential generation, sign-out). The active
- * workspace is the control panel's choice, read from the localStorage key it
- * writes, which every window of this origin shares.
+ * Hydrates the workspace policy in a window that cannot resolve its own session.
+ * The dictation window is sandboxed with web security enforced, so Better Auth's
+ * cross-origin session fetch fails there and the session-driven hydration in
+ * useAuth never runs. The control panel validates the session and the main
+ * process persists that scope; this mirrors it back over IPC, both the value at
+ * boot and every later change (re-validation under a new credential generation,
+ * sign-out).
  */
 export function mirrorActiveAccountScope(): () => void {
-  let scope: ActiveAccountScope | null = null;
   let broadcastReceived = false;
 
   const applyScope = (next: ActiveAccountScope | null) => {
-    scope = next;
+    void refreshEffectivePolicy();
     if (!next) {
-      usePolicyStore.getState().clearPolicy();
       useEnterpriseIdentityStore.getState().clear();
-      return;
     }
-    void usePolicyStore.getState().fetchPolicy(next.accountId, next.authGeneration);
   };
 
   const unsubscribe = window.electronAPI?.onActiveAccountScopeChanged?.((next) => {

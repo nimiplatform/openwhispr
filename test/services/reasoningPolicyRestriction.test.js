@@ -54,3 +54,71 @@ test("reasoning policy asserts throw messages localized to the active UI languag
     message: enTranslations.common.policyAgentRestricted,
   });
 });
+
+test("running work ends on a settled error, as in main, and only a loading verdict leaves it be", async (t) => {
+  installBrowserGlobals(t);
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-running-policy-check-test-",
+  });
+  const { runningPolicyCheck } = await vite.ssrLoadModule("/services/reasoningPolicy.ts");
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  let checks = 0;
+  const check = runningPolicyCheck(() => {
+    checks += 1;
+  });
+  for (const [status, code] of [
+    ["error", "POLICY_UNRESOLVABLE"],
+    ["error", "POLICY_SIGN_IN_REQUIRED"],
+    ["error", "DEVICE_POLICY_INVALID"],
+  ]) {
+    usePolicyStore.setState({ status, code });
+    check();
+  }
+  assert.equal(checks, 3);
+  usePolicyStore.setState({ status: "loading", code: "POLICY_LOADING" });
+  check();
+  assert.equal(checks, 3);
+});
+
+test("managed enterprise policies fail closed for Nimi one-shot and streaming AI", async (t) => {
+  installBrowserGlobals(t);
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-nimi-policy-fail-closed-",
+  });
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { defaultDevicePolicy } = require("../../src/helpers/managedDevicePolicy");
+  const policy = defaultDevicePolicy();
+  policy.llm.allowedModes = ["local"];
+  usePolicyStore.setState({ status: "managed", policy, appVersion: "1.11.1" });
+  const { default: service } = await vite.ssrLoadModule("/services/ReasoningService.ts");
+  t.after(() => service.destroy());
+
+  await assert.rejects(
+    service.processText("private", "", null, { systemPrompt: "Answer" }),
+    { code: "BUSINESS_AI_POLICY_UNSUPPORTED" }
+  );
+  await assert.rejects(
+    service
+      .processTextStreamingAI([{ role: "user", content: "private" }], { systemPrompt: "Answer" })
+      .next(),
+    { code: "BUSINESS_AI_POLICY_UNSUPPORTED" }
+  );
+});
+
+test("one-shot reasoning cannot transmit after policy changes to managed", async (t) => {
+  installBrowserGlobals(t);
+  const vite = await createRendererServer(t);
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
+  usePolicyStore.setState({ status: "managed", policy, appVersion: "1.11.1" });
+  const { default: service } = await vite.ssrLoadModule("/services/ReasoningService.ts");
+  t.after(() => service.destroy());
+  const request = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("Unexpected transmission");
+  });
+  await assert.rejects(
+    service.processText("private", "", null, { systemPrompt: "Answer" }),
+    { code: "BUSINESS_AI_POLICY_UNSUPPORTED" }
+  );
+  assert.equal(request.mock.callCount(), 0);
+});

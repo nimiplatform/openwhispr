@@ -17,25 +17,32 @@ async function noteExport(owner, noteId, format) {
   };
 }
 
-function transcriptExport(owner, noteId, format, source) {
+function transcriptExport(owner, noteId, format, sourceOrOptions) {
   const note = owner.databaseManager.getNote(noteId);
   if (!note) throw new Error("Note not found");
   const segments = JSON.parse(note.transcript || "[]");
   if (!segments.length) throw new Error("No transcript available");
   if (!["txt", "srt", "md", "json"].includes(format))
     throw new Error("Invalid transcript export format");
+  const isTranscriptSource =
+    sourceOrOptions && typeof sourceOrOptions === "object" && "type" in sourceOrOptions;
+  const source = isTranscriptSource ? sourceOrOptions : sourceOrOptions?.source;
+  const rawRecorderLabel = !isTranscriptSource ? sourceOrOptions?.recorderLabel : undefined;
+  const recorderLabel =
+    typeof rawRecorderLabel === "string" ? rawRecorderLabel.trim() || undefined : undefined;
+  const formatOptions = recorderLabel ? { recorderLabel } : undefined;
   if (source !== undefined && format !== "srt")
     throw new Error("Source selection is only valid for subtitle export");
   const speakers = owner._buildSpeakerMappings(noteId);
   const formatter = require("./transcriptFormatter");
   const text =
     format === "txt"
-      ? formatter.formatTxt(note, segments, speakers)
+      ? formatter.formatTxt(note, segments, speakers, formatOptions)
       : format === "srt"
-        ? formatter.formatSrt(segments, speakers, note, source)
+        ? formatter.formatSrt(segments, speakers, note, source, formatOptions)
         : format === "md"
-          ? formatter.formatMd(note, segments, speakers)
-          : formatter.formatJson(note, segments, speakers);
+          ? formatter.formatMd(note, segments, speakers, formatOptions)
+          : formatter.formatJson(note, segments, speakers, formatOptions);
   let name = filename(note.title);
   if (source) {
     const selected = require("../utils/transcriptMedia.mjs").selectTranscriptSource(

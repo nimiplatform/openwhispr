@@ -10,11 +10,15 @@ import {
 } from "@nimiplatform/kit/auth/app";
 import { NimiThemeProvider, TooltipProvider } from "@nimiplatform/kit/ui";
 import { openWorkspace, type RemoteWorkspace, type WorkspaceHost } from "./client";
+import { bindWorkspace, unbindWorkspace } from "./context";
+import { workspaceStorage } from "./storage";
+import { createWorkspaceBusinessAPI } from "./business-api";
 import { UPLOAD_AUDIO_EXTENSIONS } from "../constants/uploadAudioFormats.json";
-import type { TrustedWorkspaceWindow } from "./workspace-entry";
 import { createWorkspaceNavigationMemory, type WorkspaceNavigationMemory } from "./navigation";
 import "../index.css";
 import "./remote.css";
+
+const nativeLocalStorage = window.localStorage;
 
 type Receiver = { namespace: string; signal: AbortSignal; accept(files: File[]): Promise<void> };
 const browserFiles: WorkspaceHost = {
@@ -36,7 +40,8 @@ const browserFiles: WorkspaceHost = {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   },
 };
-function Frame({
+
+function WorkspaceSurface({
   scope,
   files,
   choose,
@@ -49,12 +54,11 @@ function Frame({
   onReceiver(receiver?: Receiver): void;
   navigation: WorkspaceNavigationMemory;
 }) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const activeDocument = useRef<TrustedWorkspaceWindow | null>(null);
-  const disposeDocument = useRef<(() => void) | undefined>(undefined);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [binding, setBinding] = useState<RemoteWorkspace>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+
   useEffect(() => {
     const lifetime = new AbortController();
     let opened: RemoteWorkspace | undefined;
@@ -77,58 +81,92 @@ function Frame({
       });
     return () => {
       lifetime.abort(new Error("This workspace view ended. Reopen it to read saved work."));
-      disposeDocument.current?.();
-      disposeDocument.current = undefined;
-      activeDocument.current = null;
       onReceiver(undefined);
       void opened?.close().catch(() => undefined);
     };
   }, [scope, attempt, onReceiver, navigation]);
-  const start = async () => {
-    if (!binding || !frame.current?.contentWindow) return;
-    if (activeDocument.current) {
-      setAttempt((value) => value + 1);
-      return;
-    }
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!binding || !container) return;
+    let disposed = false;
+    let disposeWorkspace: (() => void) | undefined;
+
+    const enriched = Object.freeze({
+      ...binding,
+      navigation: navigation.bind(binding),
+      host: {
+        ...files,
+        chooseAudio: () => {
+          binding.signal.throwIfAborted();
+          choose(binding.namespace);
+        },
+      },
+    });
+
     try {
       binding.signal.throwIfAborted();
-      const target = frame.current.contentWindow as TrustedWorkspaceWindow;
-      const expected = new URL("./workspace.html?panel=true", location.href),
-        observed = new URL(target.location.href);
-      if (
-        observed.origin !== location.origin ||
-        observed.pathname !== expected.pathname ||
-        observed.search !== "?panel=true"
-      )
-        throw new Error("The workspace document is not the expected App entry.");
-      if (!target.startOpenWhisprWorkspace) throw new Error("The workspace entry did not load.");
-      activeDocument.current = target;
-      await target.startOpenWhisprWorkspace(
-        Object.freeze({
-          ...binding,
-          navigation: navigation.bind(binding),
-          host: {
-            ...files,
-            chooseAudio: () => {
-              binding.signal.throwIfAborted();
-              choose(binding.namespace);
-            },
-          },
-        })
-      );
-      binding.signal.throwIfAborted();
-      disposeDocument.current = target.endOpenWhisprWorkspace;
-      const accept = target.acceptSelectedAudio!;
-      onReceiver({
-        namespace: binding.namespace,
-        signal: binding.signal,
-        accept: (files) => accept(files),
+      bindWorkspace(enriched);
+      Object.defineProperty(window, "localStorage", {
+        value: workspaceStorage(nativeLocalStorage, binding.namespace),
+        configurable: true,
+      });
+      Object.defineProperty(window, "electronAPI", {
+        value: createWorkspaceBusinessAPI(),
+        configurable: true,
       });
     } catch (failure) {
-      if (!binding.signal.aborted)
+      unbindWorkspace(enriched);
+      if (!binding.signal.aborted) {
         setError(failure instanceof Error ? failure.message : String(failure));
+      }
+      return;
     }
-  };
+
+    void Promise.all([
+      import("./business-app"),
+      import("./files"),
+      import("../stores/batchQueueStore"),
+    ])
+      .then(async ([{ mountWorkspace }, { stageAudioFiles }, queue]) => {
+        if (disposed || binding.signal.aborted) return;
+        const dispose = await mountWorkspace(enriched, container);
+        if (disposed || binding.signal.aborted) {
+          dispose();
+          return;
+        }
+        disposeWorkspace = dispose;
+        onReceiver({
+          namespace: binding.namespace,
+          signal: binding.signal,
+          accept: async (selectedFiles) => {
+            binding.signal.throwIfAborted();
+            const staged = await stageAudioFiles(selectedFiles);
+            binding.signal.throwIfAborted();
+            queue.addFiles(staged);
+            window.dispatchEvent(new Event("openwhispr:show-audio-upload"));
+          },
+        });
+      })
+      .catch((failure) => {
+        if (!disposed && !binding.signal.aborted) {
+          setError(failure instanceof Error ? failure.message : String(failure));
+        }
+      });
+
+    return () => {
+      disposed = true;
+      onReceiver(undefined);
+      disposeWorkspace?.();
+      unbindWorkspace(enriched);
+      Object.defineProperty(window, "localStorage", {
+        value: nativeLocalStorage,
+        configurable: true,
+      });
+      Reflect.deleteProperty(window, "electronAPI");
+    };
+  }, [binding, files, choose, onReceiver, navigation]);
+
   return error ? (
     <section className="ow-connect">
       <h1>Open your PC workspace</h1>
@@ -138,17 +176,11 @@ function Frame({
       </button>
     </section>
   ) : binding ? (
-    <iframe
+    <div
       key={attempt}
-      ref={frame}
+      ref={containerRef}
       className="ow-workspace"
-      title="OpenWhispr PC workspace"
-      src="./workspace.html?panel=true"
-      allow="microphone; clipboard-write"
-      sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
-      onLoad={() => {
-        void start();
-      }}
+      data-testid="openwhispr-remote-workspace"
     />
   ) : (
     <section className="ow-connect" role="status">
@@ -156,6 +188,7 @@ function Frame({
     </section>
   );
 }
+
 // File data belongs to the verified identity, outside the replaceable Runtime view.
 function IdentityWorkspace({ signal, files }: { signal: AbortSignal; files: WorkspaceHost }) {
   const [navigation] = useState(() => createWorkspaceNavigationMemory(signal));
@@ -249,7 +282,7 @@ function IdentityWorkspace({ signal, files }: { signal: AbortSignal; files: Work
       )}
       <NimiAppAccessGate title="OpenWhispr" language="en" externalAccountControl>
         {(scope) => (
-          <Frame
+          <WorkspaceSurface
             key={scope.viewKey}
             scope={scope}
             files={files}
@@ -262,6 +295,7 @@ function IdentityWorkspace({ signal, files }: { signal: AbortSignal; files: Work
     </>
   );
 }
+
 function Content({ files }: { files: WorkspaceHost }) {
   const { snapshot } = useNimiAppSession();
   return snapshot.identity.status === "signed-in" ? (
@@ -276,6 +310,7 @@ function Content({ files }: { files: WorkspaceHost }) {
     </NimiAppAccessGate>
   );
 }
+
 export function mountRemoteOpenWhispr(session: NimiAppSession, host: WorkspaceHost = browserFiles) {
   const root = createRoot(document.getElementById("root")!);
   root.render(

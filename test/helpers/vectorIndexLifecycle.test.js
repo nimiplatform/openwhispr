@@ -9,11 +9,13 @@ Module._load = function (request, parent, isMain) {
 };
 const { VectorIndex } = require("../../src/helpers/vectorIndex");
 Module._load = original;
+
 function harness() {
   let spaceId = "runtime-space-a",
     dimensions = 3,
     collectionError,
-    writeError;
+    writeError,
+    conversationResults = null;
   const calls = [];
   const collections = new Map();
   const client = {
@@ -36,6 +38,14 @@ function harness() {
     },
     async query(name, input) {
       calls.push(["query", name, input]);
+      if (conversationResults) {
+        const allowed = input.filter?.must?.[0]?.match?.any;
+        return {
+          points: conversationResults
+            .filter((hit) => !allowed || allowed.includes(hit.payload.conversation_id))
+            .slice(0, input.limit),
+        };
+      }
       return { points: [{ id: 1, score: 0.9 }] };
     },
     async queryGroups(name, input) {
@@ -81,6 +91,9 @@ function harness() {
     setDimensions: (value) => {
       dimensions = value;
     },
+    setConversationResults: (results) => {
+      conversationResults = results;
+    },
     failCollection: (value) => {
       collectionError = value;
     },
@@ -89,6 +102,7 @@ function harness() {
     },
   };
 }
+
 test("actual space and dimensions name the index; old unmarked collections are never queried", async () => {
   const h = harness();
   assert.deepEqual(await h.index.ensureCollection("actual query"), { created: true });
@@ -104,6 +118,7 @@ test("actual space and dimensions name the index; old unmarked collections are n
   await h.index.ensureCollection("actual query");
   assert.equal(h.calls.filter((call) => call[0] === "create").length, 2);
 });
+
 test("dimensions and collection shape must agree even for same-size vectors in different spaces", async () => {
   const h = harness();
   await h.index.ensureCollection("query");
@@ -113,6 +128,7 @@ test("dimensions and collection shape must agree even for same-size vectors in d
   h.collections.get(h.index.collectionName).config.params.vectors.distance = "Dot";
   await assert.rejects(h.index.ensureCollection("query"), /incompatible vector/);
 });
+
 test("journal acknowledgements require completed successful mutations and no late reset", async () => {
   const h = harness();
   await h.index.ensureCollection("query");
@@ -137,6 +153,7 @@ test("journal acknowledgements require completed successful mutations and no lat
   await assert.rejects(pending, { code: "EMBEDDING_CONTEXT_CHANGED" });
   assert.equal(h.index.isReady(), false);
 });
+
 test("availability failure does not create an empty collection or successful zero-hit result", async () => {
   const h = harness();
   h.failCollection(new Error("offline"));
@@ -144,6 +161,7 @@ test("availability failure does not create an empty collection or successful zer
   assert.equal(h.calls.length, 0);
   assert.equal(await h.index.search("query"), null);
 });
+
 test("pruning removes deleted and out-of-business-scope derived hits", async () => {
   const h = harness();
   await h.index.ensureCollection("query");
@@ -193,4 +211,23 @@ test("selected full Unicode note text reaches every embedding chunk and grouped 
   assert.equal(request.group_by, "note_id");
   assert.equal(request.group_size, 1);
   assert.equal(request.limit, 5);
+});
+
+test("conversation vectors apply allowed IDs before ranking and preserve unscoped searches", async () => {
+  const h = harness();
+  await h.index.ensureCollection("query");
+  h.setConversationResults([
+    ...Array.from({ length: 200 }, (_, index) => ({
+      score: 0.99,
+      payload: { conversation_id: index + 2 },
+    })),
+    { score: 0.8, payload: { conversation_id: 1 } },
+  ]);
+  assert.deepEqual(await h.index.searchConversations("query", 1, [1]), [
+    { conversationId: 1, score: 0.8 },
+  ]);
+  assert.deepEqual(await h.index.searchConversations("query", 1), [
+    { conversationId: 2, score: 0.99 },
+  ]);
+  assert.deepEqual(await h.index.searchConversations("query", 1, []), []);
 });

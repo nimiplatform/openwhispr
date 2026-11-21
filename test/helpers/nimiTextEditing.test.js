@@ -4,7 +4,9 @@ const Module = require("node:module");
 const load = Module._load;
 Module._load = function (name, parent, main) {
   if (name === "electron")
-    return { app: { getPath: () => process.cwd(), isReady: () => false, isPackaged: false } };
+    return {
+      app: { getPath: () => require("node:os").tmpdir(), isReady: () => false, isPackaged: false },
+    };
   if (name === "./tokenStore")
     return {
       getState: () => ({ token: null, generation: 0 }),
@@ -45,7 +47,7 @@ test("Nimi selection edit carries the same image from the renderer branch throug
       async (spec, options) => {
         calls.push({ spec, options });
         const marker = spec.messages[0].text.match(
-          /__OPENWHISPR_SELECTION_COMPLETE_[0-9a-f-]+__/
+          /__OPENWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/
         )[0];
         return {
           traceId: "fixture-selection-image",
@@ -154,7 +156,12 @@ test("Nimi selection edit carries the same image from the renderer branch throug
     const before = calls.length;
     await assert.rejects(
       manager.processTranscriptionWithNimi("edit", () => false, new AbortController().signal),
-      { code: "SELECTION_EDIT_REASONING_FAILED" }
+      {
+        code:
+          outputMode === "missing-marker"
+            ? "SELECTION_EDIT_INVALID_RESPONSE"
+            : "AI_TEXT_OUTPUT_INCOMPLETE",
+      }
     );
     assert.equal(manager.pendingSelectionEdit, null);
     assert.equal(

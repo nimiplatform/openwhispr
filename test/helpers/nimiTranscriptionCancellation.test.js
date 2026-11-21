@@ -4,7 +4,9 @@ const Module = require("node:module");
 const load = Module._load;
 Module._load = function (name, parent, main) {
   if (name === "electron")
-    return { app: { getPath: () => process.cwd(), isReady: () => false, isPackaged: false } };
+    return {
+      app: { getPath: () => require("node:os").tmpdir(), isReady: () => false, isPackaged: false },
+    };
   if (name === "./tokenStore") return { getGeneration: () => 0, subscribe() {} };
   if (name === "./nimiBusinessAI") return { assertAllowed: async () => {} };
   return load.call(this, name, parent, main);
