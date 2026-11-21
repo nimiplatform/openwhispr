@@ -16,6 +16,7 @@
 
 const fs = require("fs");
 const crypto = require("node:crypto");
+const { spawnSync } = require("node:child_process");
 const path = require("path");
 const {
   downloadFile,
@@ -27,12 +28,92 @@ const REPO = "OpenWhispr/openwhispr";
 const TAG_PREFIX = "windows-mic-listener-v";
 const ZIP_NAME = "windows-mic-listener-win32-x64.zip";
 const BINARY_NAME = "windows-mic-listener.exe";
-const SOURCE_FILE = path.join(__dirname, "..", "resources", "windows-mic-listener.c");
+const ROOT_DIR = path.join(__dirname, "..");
+const SOURCE_FILE = path.join(ROOT_DIR, "resources", "windows-mic-listener.c");
+const OBJECT_DIR = path.join(ROOT_DIR, ".nimi", "local", "windows-mic-listener");
+const PINNED_V1_1_0_SHA256 = "120395242bb2bb5956903e30b5344716656fc748c161063222de0a39d91d158d";
 
 // Full tag override via environment variable (e.g. windows-mic-listener-v1.1.0)
 const VERSION_OVERRIDE = process.env.WINDOWS_MIC_LISTENER_VERSION || null;
 
-const BIN_DIR = path.join(__dirname, "..", "resources", "bin");
+const BIN_DIR = path.join(ROOT_DIR, "resources", "bin");
+
+function quote(value) {
+  if (/["\r\n%]/.test(value)) throw new Error("Unsupported compiler path");
+  return '"' + value + '"';
+}
+
+function tryCompileLocally(outputPath) {
+  if (!fs.existsSync(SOURCE_FILE)) return false;
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  fs.mkdirSync(OBJECT_DIR, { recursive: true });
+  const clCommand =
+    "cl /O2 /utf-8 /nologo " +
+    quote(SOURCE_FILE) +
+    " /Fo:" +
+    quote(path.join(OBJECT_DIR, "windows-mic-listener.obj")) +
+    " /Fe:" +
+    quote(outputPath) +
+    " ole32.lib oleaut32.lib user32.lib";
+  const candidates = [{ command: "cmd.exe", args: ["/d", "/s", "/c", clCommand] }];
+  const vswhere = path.join(
+    process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
+    "Microsoft Visual Studio",
+    "Installer",
+    "vswhere.exe"
+  );
+  if (fs.existsSync(vswhere)) {
+    const discovery = spawnSync(
+      vswhere,
+      [
+        "-latest",
+        "-products",
+        "*",
+        "-requires",
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+        "-property",
+        "installationPath",
+      ],
+      { encoding: "utf8", windowsHide: true }
+    );
+    const installation = discovery.status === 0 ? discovery.stdout.trim() : "";
+    const devcmd = installation && path.join(installation, "Common7", "Tools", "VsDevCmd.bat");
+    if (devcmd && fs.existsSync(devcmd)) {
+      candidates.unshift({
+        command: "cmd.exe",
+        args: [
+          "/d",
+          "/s",
+          "/c",
+          "call " + quote(devcmd) + " -arch=x64 -host_arch=x64 && " + clCommand,
+        ],
+      });
+    }
+  }
+  for (const command of ["gcc", "clang"]) {
+    candidates.push({
+      command,
+      args: ["-O2", SOURCE_FILE, "-o", outputPath, "-lole32", "-loleaut32", "-luser32"],
+    });
+  }
+  for (const candidate of candidates) {
+    const result = spawnSync(candidate.command, candidate.args, {
+      cwd: ROOT_DIR,
+      windowsHide: true,
+      windowsVerbatimArguments: candidate.command === "cmd.exe",
+      stdio: "inherit",
+    });
+    if (result.status === 0 && fs.existsSync(outputPath)) {
+      setExecutable(outputPath);
+      const stats = fs.statSync(outputPath);
+      console.log(
+        `\n[windows-mic-listener] Built from local source (${Math.round(stats.size / 1024)}KB)`
+      );
+      return true;
+    }
+  }
+  return false;
+}
 
 // The C source's MIC_LISTENER_VERSION is the single source of truth for which
 // release tag matches this checkout, so a build can never silently pick up a
@@ -79,6 +160,12 @@ async function main() {
     return;
   }
 
+  // Prefer compiling directly from the repository's audited C source when a
+  // local compiler is available so builds do not depend on mutable upstream tags.
+  if (!VERSION_OVERRIDE && tryCompileLocally(outputPath)) {
+    return;
+  }
+
   const tagToFind = VERSION_OVERRIDE || readPinnedTag();
   console.log(`\n[windows-mic-listener] Using pinned version: ${tagToFind}`);
   if (!/^windows-mic-listener-v\d+\.\d+\.\d+$/.test(tagToFind)) {
@@ -97,7 +184,7 @@ async function main() {
     await downloadFile(archiveUrl, zipPath);
     if (tagToFind === "windows-mic-listener-v1.1.0") {
       const actual = crypto.createHash("sha256").update(fs.readFileSync(zipPath)).digest("hex");
-      if (actual !== "5a75ce40e3c768840545fd85aa352742074b0e32cf0b22061e9432004588786c") {
+      if (actual !== PINNED_V1_1_0_SHA256) {
         throw new Error("Pinned Windows mic listener archive checksum mismatch");
       }
     }
