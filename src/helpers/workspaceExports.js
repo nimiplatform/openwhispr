@@ -6,10 +6,12 @@ async function noteExport(owner, noteId, format) {
   const note = owner.databaseManager.getNote(noteId);
   if (!note) throw new Error("Note not found");
   if (!["txt", "md"].includes(format)) throw new Error("Invalid note export format");
-  const text =
-    format === "txt"
-      ? (await import("./markdownToPlainText.ts")).markdownToPlainText(note.content || "")
-      : note.enhanced_content || note.content || "";
+  let text = note.enhanced_content || note.content || "";
+  if (format === "txt") {
+    const { markdownToPlainText } = await import("./markdownToPlainText.ts");
+    text = markdownToPlainText(note.content || "");
+    if (!text.trim() && note.enhanced_content) text = markdownToPlainText(note.enhanced_content);
+  }
   return {
     name: `${filename(note.title)}.${format}`,
     mimeType: format === "md" ? "text/markdown" : "text/plain",

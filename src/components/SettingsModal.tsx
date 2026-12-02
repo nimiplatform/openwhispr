@@ -22,6 +22,7 @@ import {
 import SidebarModal, { type SidebarItem } from "./ui/SidebarModal";
 import SettingsPage from "./SettingsPage";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
+import { usePlansBillingRequest } from "./settings/billing/usePlansBillingRequest";
 import { useAuth } from "../hooks/useAuth";
 import { isRemoteWorkspace, workspace } from "../remote/context";
 import { workspaceCan } from "../lib/capabilities";
@@ -119,6 +120,7 @@ export default function SettingsModal({
     initialSection ? LEGACY_SUB_TAB[initialSection] : undefined
   );
   const [prevOpen, setPrevOpen] = useState(open);
+  const [billingRequest, setBillingRequest] = usePlansBillingRequest(initialSection, activeSection);
 
   if (open && !prevOpen && initialSection) {
     setPrevOpen(open);
@@ -205,6 +207,8 @@ export default function SettingsModal({
           activeSection={activeSection}
           onNavigateToSection={handleSectionChange}
           initialSubTab={initialSubTab}
+          billingRequest={billingRequest}
+          onBillingRequestChange={setBillingRequest}
           onOpenTeamspace={onOpenTeamspace}
         />
       )}

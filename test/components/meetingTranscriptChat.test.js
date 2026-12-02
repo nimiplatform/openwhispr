@@ -122,6 +122,14 @@ test("a partially selected utterance exposes mixed state rather than hiding sele
   assert.ok(html.includes('aria-label="明天上午10点开会"'));
 });
 
+test("an empty live transcript keeps its placeholder and reports a muted microphone", async () => {
+  const empty = { segments: [], isRecording: true };
+  const muted = await renderChat({ ...empty, micMuted: true });
+  assert.match(muted, /Conversation will appear here/);
+  assert.match(muted, /role="status"[^>]*>.*?Microphone muted<\/span>/);
+  assert.doesNotMatch(await renderChat(empty), /Microphone muted/);
+});
+
 test("an in-person meeting draws numbered mic speakers on the other side", async () => {
   const html = await renderChat({
     segments: [

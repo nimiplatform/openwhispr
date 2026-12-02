@@ -54,7 +54,6 @@
     "dist": "npm run build:renderer && electron-builder",
     "download:yt-dlp": "node scripts/download-yt-dlp.js --current",
     "download:yt-dlp:all": "node scripts/download-yt-dlp.js --all",
-    "download:nircmd": "node scripts/download-nircmd.js",
     "download:windows-key-listener": "node scripts/build-windows-key-listener.js",
     "download:windows-mic-listener": "node scripts/download-windows-mic-listener.js",
     "download:windows-system-audio-helper": "node scripts/download-windows-system-audio-helper.js",

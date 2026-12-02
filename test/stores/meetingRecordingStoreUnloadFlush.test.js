@@ -212,7 +212,8 @@ test("an unload during a stop does not overwrite Main's final write", async (t) 
   await stopping;
 });
 
-test("a note deleted mid-recording is not written back from its tombstone", async (t) => {
+// A note deleted elsewhere goes on in a copy (meetingRecordingStoreVanishedNote.test.js).
+test("a note the user deletes mid-recording is not written back from its tombstone", async (t) => {
   const { api, listeners, writes } = createElectronAPI();
   const { store, unload } = await loadStore(t, api);
   assert.equal(await store.startRecording(START_ARGS), true);
@@ -223,6 +224,7 @@ test("a note deleted mid-recording is not written back from its tombstone", asyn
   unload();
   assert.equal(transcriptWrites(writes).length, 1, "another note's delete changes nothing");
 
+  store.markRecordingNoteDeletedByUser(NOTE_ID);
   deleteNote(listeners, NOTE_ID);
   writes.length = 0;
   unload();
@@ -245,6 +247,7 @@ test("a recording note restored after a denied delete is saved again", async (t)
   const { store, unload } = await loadStore(t, api);
   assert.equal(await store.startRecording(START_ARGS), true);
   listeners.segment(final("said before the delete"));
+  store.markRecordingNoteDeletedByUser(NOTE_ID);
   deleteNote(listeners, NOTE_ID);
 
   // A pull racing the delete re-syncs the row with its tombstone intact.
