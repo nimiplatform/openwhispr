@@ -4,7 +4,6 @@ import {
   ensureNimiShellMounted,
   getNimiShell,
   invokeShell,
-  type NimiShellBootstrap,
   type NimiShellElement,
 } from "@nimiplatform/app-shell/runtime";
 import { createNimiRequestRunner } from "./nimiRequest";
@@ -14,44 +13,6 @@ import i18n from "../i18n";
 
 export const OPENWHISPR_APP_ID = "ai.nimi.openwhispr";
 export const NIMI_AI_SLOTS = NIMI_SLOTS;
-
-const DESKTOP_SHELL_BOOTSTRAP: NimiShellBootstrap = {
-  appId: OPENWHISPR_APP_ID,
-  displayName: "OpenWhispr",
-  surfaceTone: "auto",
-  accessMode: "auth-required",
-  carrier: "native",
-  aiSlots: [
-    {
-      slotId: NIMI_AI_SLOTS.transcribe,
-      capabilityContract: "audio.transcribe",
-      label: "Transcription Model",
-      description: "Transcribe dictation, uploaded audio files, and meeting recordings.",
-      required: true,
-    },
-    {
-      slotId: NIMI_AI_SLOTS.text,
-      capabilityContract: "text.generate",
-      label: "Writing & Notes Model",
-      description: "Polish dictation text, run AI note actions, and chat with notes.",
-      required: true,
-    },
-    {
-      slotId: NIMI_AI_SLOTS.embed,
-      capabilityContract: "text.embed",
-      label: "Note Search Embedding Model",
-      description: "Build semantic note search indexes for fast recall across notes.",
-      required: false,
-    },
-    {
-      slotId: NIMI_AI_SLOTS.speaker,
-      capabilityContract: "audio.speaker.embed",
-      label: "Speaker Recognition Model",
-      description: "Match recurring speakers across meeting recordings and imported audio.",
-      required: false,
-    },
-  ],
-};
 
 let client: NimiLocalAppClient | null = null;
 let desktopShellInitialized = false;
@@ -64,11 +25,14 @@ export function notifyNimiAIConfigChanged(): void {
 
 export function initNimiDesktopShell(): NimiShellElement | null {
   if (typeof document === "undefined") return null;
-  if (!document.getElementById("nimi-shell-bootstrap")) {
+  if (
+    !document.getElementById("nimi-shell-bootstrap") &&
+    typeof __NIMI_APP_SHELL_BOOTSTRAP__ !== "undefined"
+  ) {
     const script = document.createElement("script");
     script.id = "nimi-shell-bootstrap";
     script.type = "application/json";
-    script.textContent = JSON.stringify(DESKTOP_SHELL_BOOTSTRAP);
+    script.textContent = JSON.stringify(__NIMI_APP_SHELL_BOOTSTRAP__);
     (document.head ?? document.documentElement).appendChild(script);
   }
   const shell = ensureNimiShellMounted(document);

@@ -4,9 +4,18 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
+import {
+  parseAppManifestV2,
+  projectShellBootstrapFromManifest,
+} from "@nimiplatform/app-tools/vite";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const repoRoot = path.resolve(__dirname, "..");
+const desktopShellBootstrap = projectShellBootstrapFromManifest(
+  parseAppManifestV2(fs.readFileSync(path.join(repoRoot, "nimi.app.yaml"), "utf8")),
+  { carrier: "native" },
+);
 const DEFAULT_DEV_SERVER_PORT = 5183;
 
 const parseDevServerPort = (rawPort) => {
@@ -47,6 +56,9 @@ export default defineConfig(({ mode }) => {
     ],
     base: "./", // Use relative paths for file:// protocol in Electron
     envDir, // Load .env from project root
+    define: {
+      __NIMI_APP_SHELL_BOOTSTRAP__: JSON.stringify(desktopShellBootstrap),
+    },
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "."),
