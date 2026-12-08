@@ -1,19 +1,40 @@
+schema_version: 2
 app_id: ai.nimi.openwhispr
-public_slug: openwhispr
-display_name: OpenWhispr
-version: 1.12.0
 profile: standalone
 manifest_role: submitted-input
+carriers:
+  - native
+locales:
+  en:
+    display_name: OpenWhispr
+    summary: Desktop voice dictation, multi-speaker meeting notes, audio transcription, and note-grounded AI chat powered by Nimi AI.
+  zh:
+    display_name: OpenWhispr
+    summary: 由 Nimi AI 驱动的桌面语音听写、多说话人会议笔记、音频转写与基于笔记的 AI 对话应用。
+surface_tone: auto
 app_access:
   - runtime.consume
-  - integration.provide
-  - integration.consume
-capability_contract_refs:
-  - audio.transcribe
-  - text.generate
-  - text.embed
-  - audio.speaker.embed
-required_standardized_feature_refs: []
+ai_slots:
+  - slot_id: transcribe
+    capability_contract: audio.transcribe
+    label: Transcription Model
+    description: Transcribe dictation, uploaded audio files, and meeting recordings.
+    required: true
+  - slot_id: main
+    capability_contract: text.generate
+    label: Writing & Notes Model
+    description: Polish dictation text, run AI note actions, and chat with notes.
+    required: true
+  - slot_id: embed
+    capability_contract: text.embed
+    label: Note Search Embedding Model
+    description: Build semantic note search indexes for fast recall across notes.
+    required: false
+  - slot_id: speaker
+    capability_contract: audio.speaker.embed
+    label: Speaker Recognition Model
+    description: Match recurring speakers across meeting recordings and imported audio.
+    required: false
 safety_profile:
   intended_audience: general
   content_descriptors:
@@ -55,115 +76,79 @@ storage_policy:
     - path_pattern: "~/.config/OpenWhispr-Nimi/**"
       purpose: Linux App-owned notes, recordings, history and settings
       expected_size_band: Megabytes for notes/settings; gigabytes depending on retained audio
+build:
+  test_command: pnpm run test:app
+  build_command: pnpm run build:electron:production
+  targets:
+    windows-x86_64:
+      payload_path: dist/win-unpacked
+      runtime_entry: payload/OpenWhispr.exe
 metadata:
-  summary: Desktop voice dictation, multi-speaker meeting notes, audio transcription, and note-grounded AI chat powered by Nimi AI.
-  icon: src/assets/icon.png
+  icon: assets/storefront/app-icon.png
   release_notes: NIMI_RELEASE_NOTES.md
   author: OpenWhispr Team (Nimi Adaptation)
   homepage_url: https://github.com/nimiplatform/openwhispr
   support_url: https://github.com/nimiplatform/openwhispr/issues
   storefront:
-    category: writing-notes
+    schema_version: 2
     default_locale: en
+    primary_genre: audio-music
+    secondary_genres: []
+    tag_ids: [voice, audio, notes, text]
+    brand:
+      accent_color: "#4577E9"
+      surface_tone: dark
     locales:
       en:
-        tags:
-          - Voice Dictation
-          - Meeting Notes
-          - Transcription
-          - AI Assistant
-          - Local-First
+        tagline: Turn recordings into notes
         highlights:
-          - title: Global Desktop Dictation
-            description: Capture speech from any window with custom hotkeys, optional Nimi-powered text cleanup, and searchable history.
-          - title: Multi-Speaker Meeting Notes
-            description: Generate structured AI summaries with decisions and action items while keeping timestamped speaker transcripts one click away.
-          - title: Note-Grounded AI Chat
-            description: Ask questions across your meetings and notes, pull open tasks, and draft updates without leaving your workspace.
-          - title: Unified Nimi AI Routing
-            description: Bind local on-device or cloud models independently for speech transcription, text generation, embeddings, and speaker matching.
+          - id: recorded-speech
+            title: Read what was said
+            description: Dictate directly into any app, record meetings, or import audio files into searchable OpenWhispr notes.
+            showcase_id: captured-note
+          - id: model-choice
+            title: Choose a model for each task
+            description: Set up transcription, text generation, search embeddings and speaker recognition in Nimi.
+            showcase_id: choose-models
       zh:
-        display_name: OpenWhispr
-        summary: 接入 Nimi AI 的桌面语音听写、多说话人会议纪要、音视频转写与笔记问答助手。
-        introduction: NIMI_APP.zh.md
-        tags:
-          - 语音听写
-          - 会议纪要
-          - 音视频转写
-          - 笔记助手
-          - 本地优先
+        tagline: 把录音变成笔记
         highlights:
-          - title: 全局桌面语音听写
-            description: 在任意窗口使用快捷键快速口述，可选 Nimi 文本润色并保留可搜索的历史记录。
-          - title: 多说话人会议纪要
-            description: 自动整理会议结论与行动项，一键切换查看按说话人区分的完整转写原文。
-          - title: 基于笔记的 AI 对话
-            description: 直接围绕会议与笔记提问、提炼待办事项并起草团队同步内容。
-          - title: Nimi 模型灵活编排
-            description: 为语音转写、文本生成、语义向量与说话人声纹分别配置本地或云端模型。
+          - id: recorded-speech
+            title: 读到录音里的每一句话
+            description: 在任意应用中快捷键听写、录制会议，或导入音频文件并生成可检索的 OpenWhispr 笔记。
+            showcase_id: captured-note
+          - id: model-choice
+            title: 为不同任务选择模型
+            description: 在 Nimi 中分别配置语音转写、文本生成、搜索向量与说话人模型。
+            showcase_id: choose-models
     media:
-      cover:
-        path: assets/storefront/cover-en.webp
-        locales:
-          zh: assets/storefront/cover-zh.webp
-      gallery:
-        - id: dictation-home
-          kind: image
-          path: assets/storefront/dictation-home-en.webp
-          locales:
-            zh: assets/storefront/dictation-home-zh.webp
-          caption:
-            en: "Dictation Home: searchable daily dictation timeline grouped by date alongside quick calendar connection"
-            zh: 听写首页：按日期分组的语音听写历史时间线与快捷日历连接入口
-        - id: meeting-transcript
-          kind: image
-          path: assets/storefront/meeting-transcript-en.webp
-          locales:
-            zh: assets/storefront/meeting-transcript-zh.webp
-          caption:
-            en: "Meeting Transcript: speaker-labeled conversation view paired with one-click switching to Your Notes and AI Summary"
-            zh: 会议转录：按说话人清晰区分的对话视图，支持与「你的笔记」「AI 摘要」一键切换
-        - id: assistant-chat
-          kind: image
-          path: assets/storefront/assistant-chat-en.webp
-          locales:
-            zh: assets/storefront/assistant-chat-zh.webp
-          caption:
-            en: "Note-Grounded Chat: extract open action items and draft team status updates directly from saved meeting notes"
-            zh: 笔记问答助手：基于已保存会议纪要提炼未完成待办并起草团队进展同步
-        - id: audio-upload
-          kind: image
-          path: assets/storefront/audio-upload-en.webp
-          locales:
-            zh: assets/storefront/audio-upload-zh.webp
-          caption:
-            en: "Audio & Video Upload: drop MP3, WAV, M4A, MP4, or MOV files with optional speaker detection using Nimi models"
-            zh: 音视频导入转写：拖放 MP3、WAV、M4A、MP4、MOV 等文件并按需开启说话人检测
-        - id: custom-dictionary
-          kind: image
-          path: assets/storefront/dictionary-en.webp
-          locales:
-            zh: assets/storefront/dictionary-zh.webp
-          caption:
-            en: "Custom Dictionary & Snippets: manage project acronyms and domain vocabulary for higher transcription accuracy"
-            zh: 自定义词典与片段：维护项目缩写与专业术语，提升听写与会议转录准确率
-        - id: nimi-ai-settings
-          kind: image
-          path: assets/storefront/nimi-ai-settings-en.webp
-          locales:
-            zh: assets/storefront/nimi-ai-settings-zh.webp
-          caption:
-            en: "Nimi AI Settings: configure on-device or cloud models for Audio Transcribe, Text Generate, Text Embed, and Speaker Representations"
-            zh: Nimi AI 模型设置：为语音转写、文本生成、语义向量与说话人声纹统一配置本地或云端模型
+      capsule_wide:
+        default: assets/storefront/capsule.webp
+        alt: { en: OpenWhispr waveform on an indigo background, zh: 靛蓝色声波与 OpenWhispr 标志 }
+      hero_banner:
+        default: assets/storefront/hero.webp
+        alt: { en: A blue OpenWhispr icon beside a ribbon of sound, zh: 蓝色 OpenWhispr 图标与声波线条 }
+        focal_point: { x: 0.75, y: 0.52 }
+      showcase:
+        - id: captured-note
+          kind: poster
+          default: assets/storefront/captured-note.webp
+          locales: { zh: assets/storefront/captured-note-zh.webp }
+          target_carrier: desktop
+          is_fictional_sample: true
+          title: { en: From a recording to a note, zh: 从录音到笔记 }
+          caption: { en: A synthetic studio announcement transcribed through Nimi Runtime and saved as a note., zh: 合成的工作室通知经 Nimi Runtime 转写并保存为笔记。 }
+          alt: { en: OpenWhispr displaying a saved transcript about a Saturday studio session, zh: OpenWhispr 笔记中显示周六工作室活动的转录文字 }
+        - id: choose-models
+          kind: poster
+          default: assets/storefront/choose-models.webp
+          locales: { zh: assets/storefront/choose-models-zh.webp }
+          target_carrier: all
+          is_fictional_sample: false
+          title: { en: Models for the workspace, zh: 工作区的模型 }
+          caption: { en: The model settings show the Nimi selections applied to OpenWhispr., zh: 模型设置页显示已应用到 OpenWhispr 的 Nimi 模型选项。 }
+          alt: { en: The model hub shows the selected local speech and text models., zh: 模型面板显示已选择的本机语音与文本模型。 }
 local_development:
-  mobile:
-    command: pnpm run dev:android
-  web:
-    command: pnpm run dev:web-renderer
-    local:
-      origin: https://127.0.0.1:4493
-      redirect_uri: https://127.0.0.1:4493/
-      client_id: ai.nimi.openwhispr.web.dev
   electron:
     renderer_origin: http://127.0.0.1:5183
     host_source_directory: src-electron
