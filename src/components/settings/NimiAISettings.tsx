@@ -129,7 +129,7 @@ export default function NimiAISettings({
         <div className={slotCardClass("audio.transcribe")}>
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="text-sm font-medium text-foreground">
-              {t("settingsModal.sections.speechToText", { defaultValue: "Speech-to-Text" })}
+              {t("settingsModal.sections.speechToText.label")}
             </div>
             <p className="text-xs text-muted-foreground">
               {t("nimi.slotTranscribeDescription", {
@@ -144,7 +144,7 @@ export default function NimiAISettings({
         <div className={slotCardClass("text.generate")}>
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="text-sm font-medium text-foreground">
-              {t("settingsModal.sections.llms", { defaultValue: "Writing & Notes Model" })}
+              {t("settingsModal.sections.llms.label")}
             </div>
             <p className="text-xs text-muted-foreground">
               {t("nimi.slotTextDescription", {

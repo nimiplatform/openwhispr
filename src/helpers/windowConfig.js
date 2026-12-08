@@ -209,7 +209,7 @@ const MAIN_WINDOW_CONFIG = {
 const AGENT_WINDOW_CONFIG = {
   title: "Assistant",
   webPreferences: {
-    preload: path.join(__dirname, "..", "..", "preload.js"),
+    preload: path.join(__dirname, "..", "..", "dist-electron", "preload.cjs"),
     nodeIntegration: false,
     contextIsolation: true,
     sandbox: true,
