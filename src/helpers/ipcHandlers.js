@@ -247,6 +247,24 @@ const { createUploadCancelRegistry } = require("./uploadCancelRegistry");
 const SESSION_COOKIE_PATTERN = /(?:^|;\s*)[^=;]*session_token=/;
 // Recordings save-temp-audio wrote for the chat voice draft, until deleted.
 const voiceDraftAudioPaths = new Set();
+let voiceDraftCleanupRegistered = false;
+
+function getVoiceDraftDir() {
+  const dir = path.join(getAppDataDirectory(), "voice-drafts");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+function cleanupVoiceDraftAudioPaths() {
+  for (const filePath of [...voiceDraftAudioPaths]) {
+    voiceDraftAudioPaths.delete(filePath);
+    try {
+      fs.unlinkSync(filePath);
+    } catch {
+      // Already deleted.
+    }
+  }
+}
 
 // Cleanup toast wording for replies the main-process providers reject; mirror
 // TRUNCATED_/EMPTY_OUTPUT_MESSAGE_KEY in services/ai/chatRequestBody.ts (#2091).
@@ -4174,23 +4192,35 @@ class IPCHandlers {
       return this.clipboardManager.checkPasteTools();
     });
 
-    // Voice drafts (chat input): persist a recorded buffer so the file-based
-    // transcription pipeline (all providers) can consume it, then delete it.
+    // Voice drafts (chat input): persist a recorded buffer inside the disclosed
+    // app-owned data directory so the file-based transcription pipeline can consume
+    // it without touching undisclosed os.tmpdir(), then delete it (and sweep on exit).
+    if (!voiceDraftCleanupRegistered) {
+      voiceDraftCleanupRegistered = true;
+      app?.on?.("before-quit", cleanupVoiceDraftAudioPaths);
+      process.once("exit", cleanupVoiceDraftAudioPaths);
+    }
+
     ipcMain.handle("save-temp-audio", async (_event, buffer) => {
+      const draftDir = getVoiceDraftDir();
       const tempPath = path.join(
-        os.tmpdir(),
+        draftDir,
         `ow-voice-draft-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.webm`
       );
-      fs.writeFileSync(tempPath, Buffer.from(buffer));
-      voiceDraftAudioPaths.add(tempPath);
+      fs.writeFileSync(tempPath, Buffer.from(buffer), { mode: 0o600 });
+      voiceDraftAudioPaths.add(path.resolve(tempPath));
       return { success: true, path: tempPath };
     });
 
     ipcMain.handle("delete-temp-audio", async (_event, tempPath) => {
-      // Only files this handler family created are deletable.
+      // Only files this handler family created inside the private voice-drafts subdir are deletable.
+      if (typeof tempPath !== "string" || !tempPath) {
+        return { success: false, error: "Invalid temp path" };
+      }
       const resolved = path.resolve(tempPath);
-      const validPrefix = path.join(os.tmpdir(), "ow-voice-draft-");
-      if (!resolved.startsWith(validPrefix)) {
+      const draftDir = path.resolve(getAppDataDirectory(), "voice-drafts");
+      const validPrefix = path.join(draftDir, "ow-voice-draft-");
+      if (path.dirname(resolved) !== draftDir || !resolved.startsWith(validPrefix)) {
         return { success: false, error: "Invalid temp path" };
       }
       voiceDraftAudioPaths.delete(resolved);

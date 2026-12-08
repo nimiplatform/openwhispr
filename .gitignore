@@ -270,7 +270,7 @@ $RECYCLE.BIN/
 # AI agent skills (keep local)
 .claude/
 .agent/
-.agents/
+.agents/*
 .cline/
 .codebuddy/
 .codex/
@@ -297,9 +297,13 @@ $RECYCLE.BIN/
 .windsurf/
 .zencoder/
 skills/
-# The app's own Skills code
+# The app's own Skills code and Nimi lifecycle skill
 !/src/**/skills/
 !/test/**/skills/
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/nimi-app-lifecycle/
+!/.agents/skills/nimi-app-lifecycle/**
 
 # OS generated files
 .DS_Store
