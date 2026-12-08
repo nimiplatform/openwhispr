@@ -1,10 +1,13 @@
 packages:
   - .
 overrides:
+  "@nimiplatform/app-shell": "file:../../.local/nimi-packages/dev-v7-wave-r6/nimiplatform-app-shell-0.24.0-rc.32.tgz"
+  "@nimiplatform/app-tools": "file:../../.local/nimi-packages/dev-v7-wave-r6/nimiplatform-app-tools-0.16.0-rc.37.tgz"
+  "@nimiplatform/kit": "file:../../.local/nimi-packages/dev-v7-wave-r6/nimiplatform-kit-0.24.0-rc.32.tgz"
+  "@nimiplatform/kit-protected-local-win32-x64": "file:../../.local/nimi-packages/dev-v7-wave-r6/nimiplatform-kit-protected-local-win32-x64-0.24.0-rc.32.tgz"
+  "@nimiplatform/sdk": "file:../../.local/nimi-packages/dev-v7-wave-r6/nimiplatform-sdk-0.24.0-rc.20.tgz"
+  "@nimiplatform/sdk-adapter-vercel-ai": "file:../../.local/nimi-packages/dev-v7-wave-r6/nimiplatform-sdk-adapter-vercel-ai-0.8.0-rc.9.tgz"
   "tinfoil>ehbp": "0.2.5"
-peerDependencyRules:
-  allowedVersions:
-    "@nimiplatform/sdk": "*"
 patchedDependencies:
   "ehbp@0.2.5": patches/ehbp@0.2.5.patch
 onlyBuiltDependencies:
