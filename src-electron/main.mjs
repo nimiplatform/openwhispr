@@ -3,9 +3,7 @@ import { configureNimiElectronAppHostProfile } from "@nimiplatform/kit/shell/ele
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
-import { OpenWhisprWorkspaceProvider } from "./remote-provider.mjs";
 
 try {
   configureNimiElectronAppHostProfile(app);
@@ -42,38 +40,6 @@ app.on("browser-window-created", (_event, window) => {
   if (process.platform !== "darwin") window.setIcon(nativeAppIconPath);
 });
 const nimiAI = require("../src/helpers/nimiAI.js");
-const { subscribeWorkspaceEvents } = require("../src/helpers/windowBroadcast.js");
-let workspaceProvider;
-let workspaceGeneration = 0;
-let workspaceTail = Promise.resolve();
-function replaceWorkspaceProvider(services) {
-  const generation = ++workspaceGeneration;
-  workspaceTail = workspaceTail
-    .catch(() => {})
-    .then(async () => {
-      await workspaceProvider?.close();
-      workspaceProvider = undefined;
-      if (!services || generation !== workspaceGeneration) return;
-      workspaceProvider = new OpenWhisprWorkspaceProvider(services, {
-      diagnose,
-        getOwner: () => business.default.getRemoteWorkspaceOwner(),
-        workflows: nimiAI.workspaceCommands,
-        subscribeEvents: subscribeWorkspaceEvents,
-        exports: require("../src/helpers/workspaceExports.js"),
-        media: require("../src/helpers/workspaceMedia.js"),
-        downloadAudio: require("../src/helpers/urlAudioDownloader.js").download,
-        createMeetings: (options) =>
-          new (require("../src/helpers/remoteMeeting.js").RemoteMeetingController)({
-            ...options,
-            openWork: nimiAI.openMeetingWorkForRequester,
-          }),
-        directory: path.join(
-          require("../src/helpers/safeTempDir.js").getSafeTempDir(),
-          `ow-remote-${randomUUID()}`
-        ),
-      });
-    });
-}
 const developmentUrl = process.argv.find((value) => value.startsWith("--nimi-dev-renderer-url="));
 const rendererUrl = developmentUrl
   ? developmentUrl.slice("--nimi-dev-renderer-url=".length).replace(/\/$/, "") + "/"
@@ -113,12 +79,10 @@ app.whenReady().then(() => {
     onSessionReady: (services) => {
       diagnose("session-ready");
       nimiAI.bindServices(services);
-      replaceWorkspaceProvider(services);
     },
     onSessionInvalidated: () => {
       diagnose("session-invalidated");
       nimiAI.invalidate();
-      replaceWorkspaceProvider(undefined);
       business.default.resetNimiSessionWindows();
     },
   });
@@ -127,7 +91,6 @@ app.whenReady().then(() => {
   app.on("before-quit", () => {
     nimiAI.configureSessionPreparation(undefined);
     nimiAI.invalidate();
-    replaceWorkspaceProvider(undefined);
     bridge.unregister();
   });
 });
