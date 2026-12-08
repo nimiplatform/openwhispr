@@ -134,7 +134,6 @@ const ipcContext = withDevicePolicy(
       databaseManager: database,
       workspaceHandlers: new Map(),
       registerWorkspaceHandler: IPC.prototype.registerWorkspaceHandler,
-      remoteMeetingNotes: new Set(),
       activeMeetingSpeakerConfig: null,
       audioTapManager: { isSupported: () => false, stop: async () => {} },
       linuxPortalAudioManager: { stop: async () => {} },
@@ -248,6 +247,8 @@ const jobSnapshot = (scenarioType, fields) => ({
   transcriptionText: "",
   ...fields,
 });
+const uploadedAudioArtifacts = new Map();
+let uploadedAudioArtifactSeq = 0;
 ai.bindServices({
   aiConfig: {
     get: async () => ({
@@ -267,11 +268,19 @@ ai.bindServices({
     }),
   },
   ai: {
+    artifacts: {
+      upload: async ({ mimeType, bytes }) => {
+        const artifactId = `meeting-artifact-${++uploadedAudioArtifactSeq}`;
+        uploadedAudioArtifacts.set(artifactId, Buffer.from(bytes));
+        return { artifactId, mimeType, sizeBytes: bytes.byteLength };
+      },
+    },
     scenarioJobs: {
       submit: async (spec) => {
+        const audioBytes = uploadedAudioArtifacts.get(spec.inputs[0].ref.artifactId);
         if (spec.type === "audio-speaker-embed") {
           assert.equal(spec.mimeType, "audio/wav");
-          assert.ok(spec.audioSource.bytes.length >= 44 + 1.5 * 24000 * 2);
+          assert.ok(audioBytes.length >= 44 + 1.5 * 24000 * 2);
           const job = jobSnapshot(spec.type, {
             jobId: "encoder-fixture-" + ++encoderCalls,
             status: "completed",
@@ -285,7 +294,7 @@ ai.bindServices({
         }
         assert.equal(spec.timestamps, true);
         prompts.push(spec.prompt);
-        submissions.push(Buffer.from(spec.audioSource.bytes));
+        submissions.push(Buffer.from(audioBytes));
         if (mode === "failure")
           throw Object.assign(new Error("declared actual inference failure"), {
             reasonCode: "AI_PROVIDER_UNAVAILABLE",

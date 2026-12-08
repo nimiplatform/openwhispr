@@ -223,3 +223,25 @@ test("note embedding includes saved speech alongside manual/summary text without
   assert.match(text, /Title\nSummary\n独有的追加发言/);
   assert.doesNotMatch(text, /DO_NOT_INDEX_JOB|\{"/);
 });
+
+test("external embedding selection retains a lease across label edits and invalidates it on model change", async () => {
+  const h = harness();
+  const target = { targetRef: "embedding-target", modelName: "model-a", displayName: "First" };
+  h.services.aiConfig.get = async () => ({
+    effectiveSelections: [
+      {
+        capabilityContract: "text.embed",
+        state: "ready",
+        resource: {
+          oneofKind: "external",
+          external: { executor: { executorRef: "executor-a" }, target },
+        },
+      },
+    ],
+  });
+  const lease = await h.embeddings.embedText("search");
+  target.displayName = "Renamed";
+  await lease.assertValid();
+  target.modelName = "model-b";
+  await assert.rejects(lease.assertValid(), { code: "EMBEDDING_CONTEXT_CHANGED" });
+});

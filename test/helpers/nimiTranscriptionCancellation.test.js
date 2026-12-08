@@ -49,6 +49,13 @@ for (const phase of ["submit", "get", "subscribe", "terminal", "cancel-failure"]
     };
     ai.bindServices({
       ai: {
+        artifacts: {
+          upload: async ({ mimeType, bytes }) => ({
+            artifactId: `cancel-artifact-${phase}`,
+            mimeType,
+            sizeBytes: bytes.byteLength,
+          }),
+        },
         scenarioJobs: {
           submit: async () => {
             if (!["get", "subscribe"].includes(phase)) cancel();

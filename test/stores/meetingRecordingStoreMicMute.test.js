@@ -64,6 +64,7 @@ async function installMuteHarness(t, { connection, withDom = false } = {}) {
     await store?.stopRecording();
     assert.ifError(store?.useMeetingRecordingStore.getState().error);
   });
+  const domWindow = withDom ? await installHappyDom(t) : null;
   installMicCaptureGlobals(t);
   const mics = [];
   navigator.mediaDevices.getUserMedia = async () => {
@@ -115,9 +116,8 @@ async function installMuteHarness(t, { connection, withDom = false } = {}) {
     onMeetingSystemAudioSilent: noopListener,
     onMeetingSystemAudioDegraded: noopListener,
   };
-  if (withDom) {
-    const window = await installHappyDom(t);
-    window.electronAPI = api;
+  if (domWindow) {
+    domWindow.electronAPI = api;
   } else {
     installBrowserGlobals(t, {
       window: { electronAPI: api, setTimeout: (fn, ms) => setTimeout(fn, ms) },

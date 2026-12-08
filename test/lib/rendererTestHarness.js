@@ -57,6 +57,10 @@ function createEnglishNavigator(baseNavigator) {
 function installBrowserGlobals(t, { initialStorage = {}, window: windowProps = {} } = {}) {
   const originalWindow = globalThis.window;
   const originalLocalStorage = globalThis.localStorage;
+  const originalHTMLElement = globalThis.HTMLElement;
+  if (typeof globalThis.HTMLElement === "undefined") {
+    globalThis.HTMLElement = class HTMLElement {};
+  }
   const values = new Map(Object.entries(initialStorage));
   const storage = {
     get length() {
@@ -86,6 +90,8 @@ function installBrowserGlobals(t, { initialStorage = {}, window: windowProps = {
     else globalThis.window = originalWindow;
     if (originalLocalStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = originalLocalStorage;
+    if (originalHTMLElement === undefined) delete globalThis.HTMLElement;
+    else globalThis.HTMLElement = originalHTMLElement;
   });
   return { window: globalThis.window, storage };
 }

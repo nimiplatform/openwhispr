@@ -19,12 +19,12 @@ async function load(t) {
   });
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-session-readiness-",
-    noExternal: ["@nimiplatform/kit", "@nimiplatform/sdk"],
+    noExternal: ["@nimiplatform/app-shell", "@nimiplatform/sdk"],
     mockModules: {
       "/stores/policyStore": "export const usePolicyStore={getState:()=>globalThis.__readyPolicy};",
       "/i18n": "export default {t:(key,params)=>key+(params?.reason ? ': '+params.reason : '')};",
-      "@nimiplatform/kit/shell/renderer/bridge":
-        "export const createNimiLocalAppStandardShellSurface=()=>({}); export const invoke=async(command,input)=>{globalThis.__readyCalls.push(command);return {allowed:true};};",
+      "@nimiplatform/app-shell/runtime":
+        "export const createNimiLocalAppStandardShellSurface=()=>({}); export const ensureNimiShellMounted=()=>null; export const getNimiShell=()=>null; export const invokeShell=async(command,input)=>{globalThis.__readyCalls.push(command);return {allowed:true};};",
       "@nimiplatform/sdk":
         "export const createNimiClient=()=>({auth:{status:()=>{globalThis.__readyCalls.push('status');return globalThis.__readyStatus();}},aiConfig:{get:async()=>{globalThis.__readyCalls.push('config');return {effectiveSelections:[]};}}});",
     },

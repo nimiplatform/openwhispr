@@ -14,7 +14,14 @@ test("the real no-speech status has a specific upload reason", async () => {
   assert.equal(transcriptionErrorKey({ success: false, code: "OTHER_FAILURE" }), undefined);
 });
 
-test("a long Chinese or astral title fallback is bounded without changing the transcript", async () => {
+test("a long Chinese or astral title fallback is bounded without changing the transcript", async (t) => {
+  const originalHTMLElement = globalThis.HTMLElement;
+  if (typeof globalThis.HTMLElement === "undefined") {
+    globalThis.HTMLElement = class HTMLElement {};
+    t.after(() => {
+      delete globalThis.HTMLElement;
+    });
+  }
   const { uploadTitleFallback } = await import("../../src/services/uploadNotes.ts");
   const transcript = "文".repeat(1500);
   assert.ok(Array.from(uploadTitleFallback(transcript, "long.wav")).length <= 121);
@@ -23,4 +30,5 @@ test("a long Chinese or astral title fallback is bounded without changing the tr
   assert.equal(Array.from(astral).length, 121);
   assert.equal(astral.endsWith("…"), true);
   assert.equal(astral.includes("\uFFFD"), false);
+  void originalHTMLElement;
 });

@@ -31,7 +31,6 @@ async function fixture(t, options = {}) {
     traceId: "trace",
     createdAt: null,
     updatedAt: null,
-    transcriptionText: remoteStatus === "completed" ? transcript.text : "",
     ...(remoteStatus === "completed" ? { transcription: transcript } : {}),
   });
   const { createNimiLocalAppAIConsumptionClient } = await import("@nimiplatform/sdk");
@@ -49,7 +48,13 @@ async function fixture(t, options = {}) {
         identities.push(submission.clientSubmissionId);
         assert.match(submission.clientSubmissionId, /^[\w-]+$/);
         assert.equal(submission.timeoutMs, undefined);
-        assert.deepEqual(Buffer.from(spec.audioSource.bytes), Buffer.from("actual fixture input"));
+        assert.deepEqual(spec.inputs, [
+          {
+            role: "source",
+            mediaKind: "audio",
+            ref: { artifactId: "actual-fixture-artifact" },
+          },
+        ]);
         if (options.submitError) throw options.submitError;
         if (options.lostReceipt) throw new Error("Submit receipt lost after possible creation");
         return { job: snapshot() };
@@ -99,7 +104,13 @@ async function fixture(t, options = {}) {
     responseFormat: "",
     timestamps: true,
     diarization: false,
-    audioSource: { type: "bytes", bytes: Buffer.from("actual fixture input") },
+    inputs: [
+      {
+        role: "source",
+        mediaKind: "audio",
+        ref: { artifactId: "actual-fixture-artifact" },
+      },
+    ],
   };
   const run = (extra = {}) =>
     runNimiAudioJob({ ai: client, spec: input, assertCurrent() {}, getIntervalMs: 1, ...extra });

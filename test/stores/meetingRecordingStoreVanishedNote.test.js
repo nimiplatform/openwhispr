@@ -29,7 +29,8 @@ function createElectronAPI({ spaceId = PRIVATE.id } = {}) {
   const noopListener = () => () => {};
   const listeners = {};
   const capture = (name) => (callback) => {
-    listeners[name] = name === "segment" ? (event) => callback({ ...event, sessionId: state.sessionId }) : callback;
+    listeners[name] =
+      name === "segment" ? (event) => callback({ ...event, sessionId: state.sessionId }) : callback;
     return () => {
       if (listeners[name] === callback) listeners[name] = null;
     };
@@ -39,6 +40,8 @@ function createElectronAPI({ spaceId = PRIVATE.id } = {}) {
     accountId: OWNER,
     nextId: 500,
   };
+  const moves = [];
+  const copies = new Map();
   const writes = [];
   const saves = [];
   const kept = [];
@@ -49,17 +52,23 @@ function createElectronAPI({ spaceId = PRIVATE.id } = {}) {
       mode: "native",
       strategy: "native",
     }),
-    moveMeetingCaptureToCopy: async () => ({ success: true }),
-    meetingTranscriptionStart: async ({ sessionId }) => (state.sessionId = sessionId, {
-      success: true,
-      systemAudioMode: "native",
-      systemAudioStrategy: "native",
-    }),
+    moveMeetingCaptureToCopy: async (sessionId, sourceId, copyId) => {
+      moves.push({ sessionId, sourceId, copyId });
+      return { success: true };
+    },
+    meetingTranscriptionStart: async ({ sessionId }) => (
+      (state.sessionId = sessionId),
+      {
+        success: true,
+        systemAudioMode: "native",
+        systemAudioStrategy: "native",
+      }
+    ),
     meetingTranscriptionSetSystemAudioAvailable: async () => ({ success: true }),
     meetingTranscriptionStop: async () => ({ success: true }),
     meetingTranscriptionSend: () => {},
     getNoteWriteGuard: async () => ({ accountId: state.accountId, authGeneration: 1 }),
-    getNote: async (id) => (id === NOTE_ID ? state.stored : null),
+    getNote: async (id) => (id === NOTE_ID ? state.stored : (copies.get(id) ?? null)),
     getSpaces: async () => [PRIVATE, TEAM],
     updateNote: async (id, patch) => {
       writes.push([id, patch]);
@@ -76,10 +85,9 @@ function createElectronAPI({ spaceId = PRIVATE.id } = {}) {
     saveNote: async (...args) => {
       saves.push(args);
       const [title, , , , , , spaceArg] = args;
-      return {
-        success: true,
-        note: { id: state.nextId++, title, space_id: spaceArg ?? PRIVATE.id, folder_id: 9 },
-      };
+      const note = { id: state.nextId++, title, space_id: spaceArg ?? PRIVATE.id, folder_id: 9 };
+      copies.set(note.id, note);
+      return { success: true, note };
     },
     onMeetingTranscriptionSegment: capture("segment"),
     onNoteDeleted: capture("noteDeleted"),
@@ -93,7 +101,7 @@ function createElectronAPI({ spaceId = PRIVATE.id } = {}) {
     onMeetingSystemAudioSilent: noopListener,
     onMeetingDiarizationComplete: noopListener,
   };
-  return { api, listeners, state, writes, saves, kept };
+  return { api, listeners, state, writes, saves, kept, moves };
 }
 
 async function loadStore(t, api) {
@@ -315,7 +323,7 @@ test("a live save refused because the note is gone starts the copy", async (t) =
 });
 
 test("a stop that finds the note gone saves its transcript to a new note", async (t) => {
-  const { api, listeners, state, writes, saves } = createElectronAPI();
+  const { api, listeners, state, writes, saves, moves } = createElectronAPI();
   const store = await loadStore(t, api);
   await startRecording(store, listeners);
   listeners.segment(final("closing words"));
@@ -325,8 +333,8 @@ test("a stop that finds the note gone saves its transcript to a new note", async
 
   assert.equal(saves.length, 1);
   assert.match(saves[0][7], /closing words/);
-  assert.match(transcriptWrites(writes).at(-1)[1].transcript, /closing words/);
-  assert.equal(transcriptWrites(writes).at(-1)[0], 500);
+  assert.deepEqual(moves, [{ sessionId: state.sessionId, sourceId: NOTE_ID, copyId: 500 }]);
+  assert.ok(transcriptWrites(writes).every(([id]) => id === 500));
 });
 
 test("no copy is made for an account other than the one the recording started under", async (t) => {

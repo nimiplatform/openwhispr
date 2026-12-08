@@ -63,8 +63,17 @@ test.after(() => {
 });
 function bindJobs(submissions, cancelAt, manager, prompts, rejectPrompt) {
   const jobs = new Map();
+  const artifacts = new Map();
+  let artifactSeq = 0;
   ai.bindServices({
     ai: {
+      artifacts: {
+        upload: async ({ mimeType, bytes }) => {
+          const artifactId = `long-dictation-artifact-${++artifactSeq}`;
+          artifacts.set(artifactId, Buffer.from(bytes));
+          return { artifactId, mimeType, sizeBytes: bytes.byteLength };
+        },
+      },
       scenarioJobs: {
         submit: async (spec) => {
           prompts.push(spec.prompt);
@@ -72,7 +81,7 @@ function bindJobs(submissions, cancelAt, manager, prompts, rejectPrompt) {
             throw Object.assign(new Error("Declared resource rejects transcription prompts"), {
               reasonCode: "SDK_AI_INPUT_INVALID",
             });
-          const audio = Buffer.from(spec.audioSource.bytes);
+          const audio = artifacts.get(spec.inputs[0].ref.artifactId);
           submissions.push(audio);
           const jobId = "declared-fixture-job-" + submissions.length;
           const job = {

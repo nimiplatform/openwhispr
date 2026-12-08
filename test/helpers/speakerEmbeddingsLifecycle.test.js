@@ -26,6 +26,8 @@ const jobMetadata = {
 };
 function harness() {
   const calls = [];
+  const artifacts = new Map();
+  let artifactSeq = 0;
   const submitStarted = Promise.withResolvers();
   let selected = "loadout-A",
     revision = "1",
@@ -49,6 +51,13 @@ function harness() {
       },
     },
     ai: {
+      artifacts: {
+        async upload({ mimeType, bytes }) {
+          const artifactId = `speaker-artifact-${++artifactSeq}`;
+          artifacts.set(artifactId, Buffer.from(bytes));
+          return { artifactId, mimeType, sizeBytes: bytes.byteLength };
+        },
+      },
       scenarioJobs: {
         async submit(spec, options) {
           calls.push(["submit", spec, options]);
@@ -97,6 +106,7 @@ function harness() {
   return {
     owner,
     calls,
+    artifacts,
     services,
     submitStarted: submitStarted.promise,
     setSelection(value) {
@@ -123,8 +133,13 @@ test("original float samples reach the bounded public speaker Job and actual per
   assert.equal(spec.type, "audio-speaker-embed");
   assert.equal(spec.mimeType, "audio/wav");
   assert.equal(typeof options.clientSubmissionId, "string");
+  assert.deepEqual(options.selection, { slotId: "speaker" });
   assert.equal(options.timeoutMs, undefined);
-  const wav = Buffer.from(spec.audioSource.bytes);
+  assert.equal(spec.inputs.length, 1);
+  assert.equal(spec.inputs[0].role, "source");
+  assert.equal(spec.inputs[0].mediaKind, "audio");
+  const wav = h.artifacts.get(spec.inputs[0].ref.artifactId);
+  assert.ok(Buffer.isBuffer(wav));
   assert.equal(wav.readUInt16LE(20), 3);
   assert.equal(wav.length, 44 + 16000 * 8 * 4);
   assert.equal(wav.readFloatLE(44), source[16000 * 2]);
