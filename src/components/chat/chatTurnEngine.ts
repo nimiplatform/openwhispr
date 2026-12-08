@@ -2,7 +2,6 @@ import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 import i18n from "../../i18n";
 import ReasoningService, { type AgentStreamChunk } from "../../services/ReasoningService";
 import { searchNimiNotes } from "../../services/nimiNotes";
-import { isRemoteWorkspace } from "../../remote/context";
 import { getSettings, selectCalendarConnected, useSettingsStore } from "../../stores/settingsStore";
 import { describeProviderError } from "../../utils/describeProviderError";
 import {
@@ -563,10 +562,6 @@ export function createChatTurnEngine(
         ? window.electronAPI.getDatabaseAccountScope?.().catch(() => undefined)
         : undefined;
     const getWriteGuard = async (): Promise<NoteWriteGuard | undefined> => {
-      if (isRemoteWorkspace && !pendingWriteGuard) {
-        if (cancelled()) throw new Error("Note write account could not be verified");
-        return undefined;
-      }
       const guard = await pendingWriteGuard;
       if (cancelled() || (!guard && (pendingWriteGuard || options?.conversationId != null))) {
         throw new Error("Note write account could not be verified");
@@ -578,11 +573,6 @@ export function createChatTurnEngine(
       deviceOnly = false
     ): Promise<void> => {
       if (options?.conversationId == null || (!notes.length && !deviceOnly)) return;
-      if (isRemoteWorkspace && !window.electronAPI?.protectConversation) {
-        if (cancelled())
-          throw new ConversationPrivacyError("Conversation privacy could not be verified");
-        return;
-      }
       const expected = await accountScope;
       if (cancelled() || !expected)
         throw new ConversationPrivacyError("Conversation privacy could not be verified");

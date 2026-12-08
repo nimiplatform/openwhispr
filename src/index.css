@@ -1,7 +1,4 @@
 @import "tailwindcss";
-@import "@nimiplatform/kit/ui/styles.css";
-@import "@nimiplatform/kit/ui/themes/light.css";
-@source "../node_modules/@nimiplatform/kit/dist/**/*.{js,mjs}";
 /* Dictation window feature styles (voice pill, live transcript panel). */
 @import "./styles/dictation-panel.css";
 /* The assistant's own window (pill, composer, modal). */

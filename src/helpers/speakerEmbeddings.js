@@ -1,10 +1,12 @@
 // @ts-check
+const { embeddingExecutionIdentity } = require("./embeddingExecutionIdentity");
 const fs = require("node:fs");
 const { readPcmWavInfo, readPcmWavWindow } = require("./nimiPcmWav");
 const vectors = require("./speakerRepresentation");
 const tokenStore = require("./tokenStore");
 const businessAI = require("./nimiBusinessAI");
 const debugLogger = require("./debugLogger");
+const NIMI_SLOTS = require("../constants/nimiSlots.json");
 const SAMPLE_RATE = 16000;
 const MIN_SEGMENT_SECONDS = 1.5;
 const MAX_EMBEDDING_SECONDS = 8;
@@ -84,7 +86,7 @@ class SpeakerEmbeddings {
     };
     const selectionIdentity = async () => {
       assertCurrent();
-      const config = await services.aiConfig.get();
+      const config = await services.aiConfig.get({ slotId: NIMI_SLOTS.speaker });
       assertCurrent();
       const selection = config.effectiveSelections.find(
         (item) => item.capabilityContract === "audio.speaker.embed"
@@ -97,35 +99,33 @@ class SpeakerEmbeddings {
       const intent = config.config?.capabilities.find(
         (item) => item.capabilityContract === "audio.speaker.embed"
       );
-      const resource = selection.resource;
-      return JSON.stringify([
-        intent,
-        resource.oneofKind === "local"
-          ? [
-              "local",
-              resource.local.loadoutRef,
-              resource.local.implementation,
-              resource.local.configuredFeatures,
-            ]
-          : [
-              "cloud",
-              resource.cloud.connector.connectorRef,
-              resource.cloud.target.implementation,
-              resource.cloud.target.providerModelTarget,
-            ],
-      ]);
+      // Display labels and unrelated AIConfig revisions do not change the selected execution.
+      return JSON.stringify([intent, embeddingExecutionIdentity(selection.resource)]);
     };
     try {
       const selection = await selectionIdentity();
       await businessAI.assertAllowed();
       assertCurrent();
+      const uploaded = await services.ai.artifacts.upload({
+        mimeType: "audio/wav",
+        bytes,
+      });
+      await businessAI.assertAllowed();
+      assertCurrent();
       const { runNimiAudioJob } = require("./nimiAsyncAudioJob");
       const { job } = await runNimiAudioJob({
         ai: services.ai,
+        selection: { slotId: NIMI_SLOTS.speaker },
         spec: {
           type: "audio-speaker-embed",
-          mimeType: "audio/wav",
-          audioSource: { type: "bytes", bytes },
+          mimeType: uploaded.mimeType,
+          inputs: [
+            {
+              role: "source",
+              mediaKind: "audio",
+              ref: { artifactId: uploaded.artifactId },
+            },
+          ],
         },
         signal: controller.signal,
         cancelSignal,

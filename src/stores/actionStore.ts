@@ -48,7 +48,7 @@ function ensureIpcListeners() {
 
 export async function initializeActions(): Promise<ActionItem[]> {
   ensureIpcListeners();
-  const items = (await window.electronAPI?.getActions()) ?? [];
+  const items = (await window.electronAPI?.getActions?.()) ?? [];
   useActionStore.setState({ actions: items });
   return items;
 }

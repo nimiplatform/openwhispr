@@ -12,8 +12,6 @@ import {
 } from "../ui/dropdown-menu";
 import { useToast } from "../ui/useToast";
 import { ChevronDown, Loader2 } from "../icons";
-import { isRemoteWorkspace } from "../../remote/context";
-import { saveNoteMedia } from "../../remote/downloads";
 
 export function NoteSourceMediaButton({
   noteId,
@@ -41,10 +39,6 @@ export function NoteSourceMediaButton({
     if (busy) return;
     setBusy(true);
     try {
-      if (isRemoteWorkspace) {
-        await saveNoteMedia(noteId, selection);
-        return;
-      }
       const result = await invokeNimiBusiness<{ revealed: boolean }>(
         "openwhispr.note.reveal-source",
         { noteId, ...selection }
@@ -64,7 +58,7 @@ export function NoteSourceMediaButton({
       if (alive.current && currentNote.current === noteId) setBusy(false);
     }
   };
-  const label = isRemoteWorkspace ? "Download source" : t("nimi.originalSource");
+  const label = t("nimi.originalSource");
   if (choices.length === 1 && choices[0].key === "original")
     return (
       <Button

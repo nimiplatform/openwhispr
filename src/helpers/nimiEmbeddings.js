@@ -1,7 +1,9 @@
 // @ts-check
+const { embeddingExecutionIdentity } = require("./embeddingExecutionIdentity");
 const { createHash } = require("node:crypto");
 const businessAI = require("./nimiBusinessAI");
 const { noteTranscriptText } = require("./noteSearch");
+const NIMI_SLOTS = require("../constants/nimiSlots.json");
 
 function changed(message = "Embedding session or selection changed") {
   return Object.assign(new Error(message), { code: "EMBEDDING_CONTEXT_CHANGED" });
@@ -79,7 +81,7 @@ class NimiEmbeddings {
     };
     const selectionIdentity = async () => {
       assertCurrent();
-      const snapshot = await services.aiConfig.get();
+      const snapshot = await services.aiConfig.get({ slotId: NIMI_SLOTS.embed });
       assertCurrent();
       const selection = snapshot.effectiveSelections.find(
         (item) => item.capabilityContract === "text.embed"
@@ -89,23 +91,8 @@ class NimiEmbeddings {
       const intent = snapshot.config?.capabilities.find(
         (item) => item.capabilityContract === "text.embed"
       );
-      const resource = selection.resource;
-      const execution =
-        resource.oneofKind === "local"
-          ? [
-              "local",
-              resource.local.loadoutRef,
-              resource.local.implementation,
-              resource.local.configuredFeatures,
-            ]
-          : [
-              "cloud",
-              resource.cloud.connector.connectorRef,
-              resource.cloud.target.implementation,
-              resource.cloud.target.providerModelTarget,
-            ];
-      // Global CAS revisions and display labels do not change this capability's execution.
-      return JSON.stringify([intent, execution]);
+      // Display labels and unrelated AIConfig revisions do not change the selected execution.
+      return JSON.stringify([intent, embeddingExecutionIdentity(selection.resource)]);
     };
     try {
       const selection = await selectionIdentity();
@@ -122,7 +109,7 @@ class NimiEmbeddings {
         const batch = inputs.slice(offset, offset + 16);
         const { output } = await services.ai.scenario.execute(
           { type: "text-embed", inputs: batch, ...(purpose === undefined ? {} : { purpose }) },
-          { signal: controller.signal, timeoutMs: 120000 }
+          { signal: controller.signal, timeoutMs: 120000, selection: { slotId: NIMI_SLOTS.embed } }
         );
         await businessAI.assertAllowed();
         await assertValid();

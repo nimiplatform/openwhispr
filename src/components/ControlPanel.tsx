@@ -97,10 +97,9 @@ import {
 } from "../stores/noteStore";
 
 import { shouldRunTranslateStep } from "../helpers/translationChain";
+import NIMI_SLOTS from "../constants/nimiSlots.json";
 import { getAgentName } from "../utils/agentName";
 import HistoryView from "./HistoryView";
-import { isRemoteWorkspace } from "../remote/context";
-import { ForegroundRecorder } from "../remote/ForegroundRecorder";
 import BackgroundActionToastListener from "./notes/BackgroundActionToastListener";
 import AssistantNoteUndoListener from "./notes/AssistantNoteUndoListener";
 import SpaceSyncToastListener from "./notes/SpaceSyncToastListener";
@@ -172,12 +171,6 @@ export default function ControlPanel({
   const [showSearch, setShowSearch] = useState(false);
   const showDiscarded = useShowDiscarded();
   const [activeView, setActiveView] = useState<ControlPanelView>(initialView);
-  useEffect(() => {
-    if (!isRemoteWorkspace) return;
-    const showUpload = () => setActiveView("upload");
-    window.addEventListener("openwhispr:show-audio-upload", showUpload);
-    return () => window.removeEventListener("openwhispr:show-audio-upload", showUpload);
-  }, []);
   // The chat keeps its turns running behind other views; one that waits on the user marks Chat.
   const chatNeedsAttention = useChatNeedsAttention();
   useModalGate("invitation", invitationToken !== null);
@@ -731,7 +724,7 @@ export default function ControlPanel({
       try {
         await prepareNimiAIWork(controller.signal);
         const s = getSettings();
-        const snapshot = await getNimiClient().aiConfig.get();
+        const snapshot = await getNimiClient().aiConfig.get({ slotId: NIMI_SLOTS.transcribe });
         controller.signal.throwIfAborted();
         const selection = snapshot.effectiveSelections.find(
           (value) => value.capabilityContract === "audio.transcribe"
@@ -977,9 +970,7 @@ export default function ControlPanel({
             workspaceIntroAllowed={!showSettings && !isSidePanelLayout}
           />
         </div>
-        <main
-          className={cn("flex-1 flex flex-col overflow-hidden p-2", isRemoteWorkspace && "min-w-0")}
-        >
+        <main className="flex-1 flex flex-col overflow-hidden p-2">
           <div className="flex min-h-0 flex-1 flex-col overflow-clip rounded-(--radius-shell) border border-border bg-background dark:border-white/10">
             <ControlPanelTopBar
               title={navItems.find((item) => item.id === activeView)?.label ?? ""}
@@ -1080,8 +1071,7 @@ export default function ControlPanel({
 
               {activeView === "home" && (
                 <>
-                  {isRemoteWorkspace && <ForegroundRecorder />}
-                  {!isRemoteWorkspace && micPermissionStatus !== "granted" && (
+                  {micPermissionStatus !== "granted" && (
                     <div
                       role="status"
                       className="mb-4 flex items-center justify-between gap-4 rounded-xl border border-border p-4"
@@ -1194,17 +1184,7 @@ export default function ControlPanel({
                   />
                 </Suspense>
               )}
-              {activeView === "integrations" && isRemoteWorkspace && (
-                <section className="mx-auto max-w-2xl p-6">
-                  <h2 className="text-lg font-semibold">PC integrations</h2>
-                  <p className="mt-2 text-muted-foreground">
-                    Manage connected calendars, meeting detection and other desktop integrations in
-                    OpenWhispr on your PC. This workspace provides your original notes, assistant,
-                    audio imports and microphone recording.
-                  </p>
-                </section>
-              )}
-              {activeView === "integrations" && !isRemoteWorkspace && (
+              {activeView === "integrations" && (
                 <Suspense fallback={null}>
                   <IntegrationsView
                     isPaid={usage?.hasPaidAccessOptimistic ?? false}

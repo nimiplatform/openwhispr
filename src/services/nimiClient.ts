@@ -1,53 +1,109 @@
 import { createNimiClient, type NimiLocalAppClient } from "@nimiplatform/sdk";
 import {
   createNimiLocalAppStandardShellSurface,
-  invoke,
-} from "@nimiplatform/kit/shell/renderer/bridge";
+  ensureNimiShellMounted,
+  getNimiShell,
+  invokeShell,
+  type NimiShellBootstrap,
+  type NimiShellElement,
+} from "@nimiplatform/app-shell/runtime";
 import { createNimiRequestRunner } from "./nimiRequest";
 import { usePolicyStore } from "../stores/policyStore";
+import NIMI_SLOTS from "../constants/nimiSlots.json";
 import i18n from "../i18n";
-import { isRemoteWorkspace, workspace } from "../remote/context";
-import { workflowOperations } from "../remote/client";
-import type { NimiAppScope } from "@nimiplatform/kit/auth/app";
+
+export const OPENWHISPR_APP_ID = "ai.nimi.openwhispr";
+export const NIMI_AI_SLOTS = NIMI_SLOTS;
+
+const DESKTOP_SHELL_BOOTSTRAP: NimiShellBootstrap = {
+  appId: OPENWHISPR_APP_ID,
+  displayName: "OpenWhispr",
+  surfaceTone: "auto",
+  accessMode: "auth-required",
+  carrier: "native",
+  aiSlots: [
+    {
+      slotId: NIMI_AI_SLOTS.transcribe,
+      capabilityContract: "audio.transcribe",
+      label: "Transcription Model",
+      description: "Transcribe dictation, uploaded audio files, and meeting recordings.",
+      required: true,
+    },
+    {
+      slotId: NIMI_AI_SLOTS.text,
+      capabilityContract: "text.generate",
+      label: "Writing & Notes Model",
+      description: "Polish dictation text, run AI note actions, and chat with notes.",
+      required: true,
+    },
+    {
+      slotId: NIMI_AI_SLOTS.embed,
+      capabilityContract: "text.embed",
+      label: "Note Search Embedding Model",
+      description: "Build semantic note search indexes for fast recall across notes.",
+      required: false,
+    },
+    {
+      slotId: NIMI_AI_SLOTS.speaker,
+      capabilityContract: "audio.speaker.embed",
+      label: "Speaker Recognition Model",
+      description: "Match recurring speakers across meeting recordings and imported audio.",
+      required: false,
+    },
+  ],
+};
 
 let client: NimiLocalAppClient | null = null;
+let desktopShellInitialized = false;
+
 export const NIMI_AI_CONFIG_CHANGED_EVENT = "openwhispr:nimi-ai-config-changed";
+
 export function notifyNimiAIConfigChanged(): void {
   window.dispatchEvent(new Event(NIMI_AI_CONFIG_CHANGED_EVENT));
 }
+
+export function initNimiDesktopShell(): NimiShellElement | null {
+  if (typeof document === "undefined") return null;
+  if (!document.getElementById("nimi-shell-bootstrap")) {
+    const script = document.createElement("script");
+    script.id = "nimi-shell-bootstrap";
+    script.type = "application/json";
+    script.textContent = JSON.stringify(DESKTOP_SHELL_BOOTSTRAP);
+    (document.head ?? document.documentElement).appendChild(script);
+  }
+  const shell = ensureNimiShellMounted(document);
+  if (!desktopShellInitialized && typeof window !== "undefined") {
+    desktopShellInitialized = true;
+    const onSlotChange = () => notifyNimiAIConfigChanged();
+    document.addEventListener("nimi:slot-change", onSlotChange);
+    window.addEventListener(
+      "pagehide",
+      () => {
+        document.removeEventListener("nimi:slot-change", onSlotChange);
+        getNimiShell()?.session?.dispose();
+      },
+      { once: true }
+    );
+  }
+  return shell;
+}
+
 function nativeClient(): NimiLocalAppClient {
   client ??= createNimiClient({
     localApp: { standardShell: createNimiLocalAppStandardShellSurface() },
   });
   return client;
 }
-export function getNimiClient(): NimiAppScope["client"] {
-  return isRemoteWorkspace ? workspace().scope.client : nativeClient();
+
+export function getNimiClient(): NimiLocalAppClient {
+  return nativeClient();
 }
 
 export async function invokeNimiBusiness<T>(
   command: string,
   input: Record<string, unknown>
 ): Promise<T> {
-  if (isRemoteWorkspace) {
-    const operation = workflowOperations[command];
-    if (!operation) return Promise.reject(new Error("This action is managed in the PC App."));
-    const { requestId, ...payload } = input;
-    if (command === "openwhispr.recording.append" || command === "openwhispr.ai.transcribe") {
-      const bytes = new Uint8Array(payload.audio as ArrayBuffer);
-      let binary = "";
-      for (let offset = 0; offset < bytes.length; offset += 8192)
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-      delete payload.audio;
-      payload.data = btoa(binary);
-    }
-    return workspace().execute<T>(
-      operation,
-      payload,
-      typeof requestId === "string" ? requestId : undefined
-    );
-  }
-  return invoke(command, input) as Promise<T>;
+  return invokeShell<T>(command, input);
 }
 
 const MODEL_COMMANDS = new Set([
@@ -68,10 +124,6 @@ const NEW_AI_WORK_COMMANDS = new Set([
 /** An explicit new task can recover this Host; it never retries a business command. */
 export async function ensureNimiSessionReady(signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
-  if (isRemoteWorkspace) {
-    workspace().signal.throwIfAborted();
-    return;
-  }
   try {
     const status = await nativeClient().auth.status();
     signal?.throwIfAborted();
@@ -118,12 +170,11 @@ export async function prepareNimiAIWork(signal?: AbortSignal): Promise<void> {
 }
 
 /** Configuration reads recover the technical connection without admitting AI work. */
-export async function readNimiAIConfig(signal?: AbortSignal) {
+export async function readNimiAIConfig(signal?: AbortSignal, slotId?: string) {
   const initial = usePolicyStore.getState();
   const accountId = initial.accountId;
   const authGeneration = initial.authGeneration;
   const check = () => {
-    if (isRemoteWorkspace) workspace().signal.throwIfAborted();
     signal?.throwIfAborted();
     const current = usePolicyStore.getState();
     if (current.accountId !== accountId || current.authGeneration !== authGeneration)
@@ -133,10 +184,11 @@ export async function readNimiAIConfig(signal?: AbortSignal) {
   };
   await ensureNimiSessionReady(signal);
   check();
-  const snapshot = await getNimiClient().aiConfig.get();
+  const snapshot = await getNimiClient().aiConfig.get(slotId ? { slotId } : undefined);
   check();
   return snapshot;
 }
+
 const runRequest = createNimiRequestRunner(invokeNimiBusiness);
 export async function runNimiRequest<T>(
   command: string,

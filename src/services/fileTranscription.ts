@@ -3,7 +3,7 @@ import { runNimiRequest } from "./nimiClient";
 export interface FileTranscriptionConfig {
   language: string;
 }
-export type TranscriptionFile = string | { fileId: string };
+export type TranscriptionFile = string;
 export interface DiarizationSettings {
   enabled: boolean;
   numSpeakers: number | null;
@@ -45,7 +45,7 @@ export async function transcribeFile(
     "openwhispr.ai.transcribe-file",
     {
       requestId: options.requestId ?? crypto.randomUUID(),
-      ...(typeof filePath === "string" ? { filePath } : { fileId: filePath.fileId }),
+      filePath,
       language: config.language,
       timestamps: diarize || Boolean(options.timestamps),
       diarization: diarize,

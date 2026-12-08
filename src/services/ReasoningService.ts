@@ -18,8 +18,7 @@ import {
   prepareNimiAIWork,
   runNimiRequest,
 } from "./nimiClient";
-import { isRemoteWorkspace, workspace } from "../remote/context";
-import { createWorkspaceTextAI } from "../remote/sdk-inputs";
+import NIMI_SLOTS from "../constants/nimiSlots.json";
 import { compactTranscriptHistory } from "./ai/transcriptHistory";
 import { abortOnCancel } from "./ai/requestCancellation";
 import type { ReasoningConfig } from "./BaseReasoningService";
@@ -147,10 +146,7 @@ class ReasoningService {
     agentName: string | null = null,
     config: ReasoningConfig = {}
   ): Promise<string> {
-    const lifetime = isRemoteWorkspace ? workspace().signal : undefined;
     const controller = new AbortController();
-    const endView = () => controller.abort(lifetime?.reason);
-    lifetime?.addEventListener("abort", endView, { once: true });
     const untrackCancel = abortOnCancel(config.requestId, controller);
     this.activeRequestControllers.add(controller);
     const abort = () => controller.abort(config.signal?.reason);
@@ -194,7 +190,6 @@ class ReasoningService {
       return result.text;
     } finally {
       untrackCancel();
-      lifetime?.removeEventListener("abort", endView);
       config.signal?.removeEventListener("abort", abort);
       this.activeRequestControllers.delete(controller);
     }
@@ -244,11 +239,8 @@ class ReasoningService {
     tools?: Record<string, Tool>,
     explicitSignal?: AbortSignal
   ): AsyncGenerator<AgentStreamChunk, void, unknown> {
-    const lifetime = isRemoteWorkspace ? workspace().signal : undefined;
     const callerSignal = explicitSignal ?? config.signal;
     const controller = new AbortController();
-    const endView = () => controller.abort(lifetime?.reason);
-    lifetime?.addEventListener("abort", endView, { once: true });
     this.activeStreamControllers.add(controller);
     const abort = () => controller.abort(callerSignal?.reason);
     callerSignal?.addEventListener("abort", abort, { once: true });
@@ -259,13 +251,14 @@ class ReasoningService {
       controller.signal.throwIfAborted();
       await prepareNimiAIWork(controller.signal);
       const binding = createNimiLocalAppVercelLanguageModel({
-        ai: isRemoteWorkspace ? createWorkspaceTextAI(workspace()) : getNimiClient().ai,
+        ai: getNimiClient().ai,
+        slotId: NIMI_SLOTS.text,
         executionMode: "stream",
       });
       const model = wrapLanguageModel({
         model: binding,
         middleware: {
-          specificationVersion: "v3",
+          specificationVersion: "v4",
           transformParams: async ({ params }) => {
             await assertNimiBusinessAIAllowed(controller.signal);
             return params;
@@ -422,7 +415,6 @@ class ReasoningService {
       yield { type: "done", finishReason };
     } finally {
       controller.abort();
-      lifetime?.removeEventListener("abort", endView);
       callerSignal?.removeEventListener("abort", abort);
       this.activeStreamControllers.delete(controller);
     }
@@ -510,7 +502,7 @@ class ReasoningService {
 
   async isAvailable(): Promise<boolean> {
     try {
-      return (await getNimiClient().aiConfig.get()).effectiveSelections.some(
+      return (await getNimiClient().aiConfig.get({ slotId: NIMI_SLOTS.text })).effectiveSelections.some(
         (selection) =>
           selection.capabilityContract === "text.generate" && selection.state === "ready"
       );

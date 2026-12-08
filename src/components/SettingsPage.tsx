@@ -1,5 +1,5 @@
-import { openDesktopIntent } from "@nimiplatform/kit/shell/renderer/bridge";
-import { createNimiDesktopOpenRequestId } from "@nimiplatform/kit/core/desktop-open";
+import { openDesktopIntent } from "@nimiplatform/app-shell/runtime";
+import { createNimiDesktopOpenRequestId } from "@nimiplatform/sdk/app";
 import CreatorLinkField from "./CreatorLinkField";
 import NimiAISettings from "./settings/NimiAISettings";
 import React, { useState, useCallback, useEffect, useRef } from "react";

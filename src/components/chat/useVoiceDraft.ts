@@ -8,7 +8,6 @@ import {
 import { getBaseLanguageCode } from "../../utils/languageSupport";
 import { transcribeFile, type FileTranscriptionConfig } from "../../services/fileTranscription";
 import { analyserRms } from "../../utils/audioLevel";
-import { isRemoteWorkspace, workspace } from "../../remote/context";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 
 export type VoiceDraftStatus = "idle" | "recording" | "transcribing";
@@ -130,28 +129,18 @@ export function useVoiceDraft({
     const { signal } = transcription;
     setStatus("transcribing");
     let tempPath: string | null = null;
-    let fileId: string | undefined;
-    let remote: ReturnType<typeof workspace> | undefined;
     try {
       const requestId = crypto.randomUUID();
-      if (isRemoteWorkspace) {
-        remote = workspace();
-        fileId = (await remote.upload(blob, "voice-draft.webm")).id;
-        if (signal.aborted) return;
-      } else {
-        const buffer = await blob.arrayBuffer();
-        if (signal.aborted) return;
-        const saved = await window.electronAPI.saveTempAudio(buffer);
-        tempPath = saved.path;
-        if (signal.aborted) return;
-        signal.onabort = () => void window.electronAPI.cancelUploadTranscription?.(requestId);
-      }
-      const result = await transcribeFile(
-        fileId ? { fileId } : tempPath!,
-        buildConfigRef.current(),
-        false,
-        { requestId, signal }
-      );
+      const buffer = await blob.arrayBuffer();
+      if (signal.aborted) return;
+      const saved = await window.electronAPI.saveTempAudio(buffer);
+      tempPath = saved.path;
+      if (signal.aborted) return;
+      signal.onabort = () => void window.electronAPI.cancelUploadTranscription?.(requestId);
+      const result = await transcribeFile(tempPath, buildConfigRef.current(), false, {
+        requestId,
+        signal,
+      });
       const text = result.text?.trim();
       if (signal.aborted) return;
       if (!result.success) {
@@ -166,7 +155,6 @@ export function useVoiceDraft({
         onErrorRef.current(error instanceof Error ? error.message : String(error));
     } finally {
       if (tempPath) void window.electronAPI.deleteTempAudio(tempPath);
-      if (fileId && remote) void remote.releaseUpload(fileId).catch(() => undefined);
       if (!signal.aborted) {
         transcriptionRef.current = null;
         setStatus("idle");

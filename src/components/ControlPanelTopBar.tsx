@@ -5,7 +5,6 @@ import { Button } from "./ui/button";
 import WindowControls from "./WindowControls";
 import { cn } from "./lib/utils";
 import { getCachedPlatform } from "../utils/platform";
-import { isRemoteWorkspace } from "../remote/context";
 
 const platform = getCachedPlatform();
 
@@ -44,7 +43,7 @@ export default function ControlPanelTopBar({
   // With the sidebar out of the way the container's start edge sits under the
   // macOS traffic lights, so the leading controls shift past them.
   const clearTrafficLights =
-    !isRemoteWorkspace && platform === "darwin" && (sidebarCollapsed || isSidePanelLayout);
+    platform === "darwin" && (sidebarCollapsed || isSidePanelLayout);
 
   return (
     <header
@@ -54,7 +53,6 @@ export default function ControlPanelTopBar({
         // Eased with the sidebar spacer so the toggle glides instead of jumping when the
         // clearance switches; a jump would drag it back under the cursor and re-trigger peek.
         "transition-[padding] duration-300 ease-out",
-        isRemoteWorkspace && "grid-cols-[minmax(0,1fr)_auto_auto] gap-2",
         clearTrafficLights && "ltr:ps-[76px]"
       )}
       style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
@@ -84,10 +82,7 @@ export default function ControlPanelTopBar({
               style={noDragStyle}
               // z-40 keeps the toggle above the peeking sidebar (z-30) so the panel slides in
               // underneath it and the button stays clickable while collapsed.
-              className={cn(
-                "group relative z-40 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg outline-none transition-colors duration-150 hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-primary/30 dark:hover:bg-white/5",
-                isRemoteWorkspace && "max-sm:h-11 max-sm:w-11"
-              )}
+              className="group relative z-40 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg outline-none transition-colors duration-150 hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-primary/30 dark:hover:bg-white/5"
             >
               <PanelLeftClose size={16} className={toggleIconClass} />
             </button>
@@ -105,38 +100,22 @@ export default function ControlPanelTopBar({
           onClick={onOpenSearch}
           data-no-window-drag=""
           style={noDragStyle}
-          className={cn(
-            "flex h-8 w-full items-center gap-2.5 rounded-full border border-border bg-foreground/4 px-4 text-start outline-none transition-colors duration-150 hover:bg-foreground/6 focus-visible:ring-1 focus-visible:ring-primary/30 dark:border-white/10 dark:bg-white/5 dark:hover:bg-white/8",
-            isRemoteWorkspace && "w-11 min-w-0 px-3 max-sm:h-11 sm:w-64"
-          )}
+          className="flex h-8 w-full items-center gap-2.5 rounded-full border border-border bg-foreground/4 px-4 text-start outline-none transition-colors duration-150 hover:bg-foreground/6 focus-visible:ring-1 focus-visible:ring-primary/30 dark:border-white/10 dark:bg-white/5 dark:hover:bg-white/8"
         >
           <Search size={14} className="shrink-0 text-muted-foreground/70" />
-          <span
-            className={cn(
-              "flex-1 truncate text-[13px] text-muted-foreground/70",
-              isRemoteWorkspace && "max-sm:sr-only"
-            )}
-          >
+          <span className="flex-1 truncate text-[13px] text-muted-foreground/70">
             {t("commandSearch.placeholder")}
           </span>
           <kbd
             dir="ltr"
-            className={cn(
-              "shrink-0 rounded-full bg-foreground/6 px-1.5 py-px font-sans text-[10px] font-medium text-muted-foreground/70 dark:bg-white/8",
-              isRemoteWorkspace && "max-sm:hidden"
-            )}
+            className="shrink-0 rounded-full bg-foreground/6 px-1.5 py-px font-sans text-[10px] font-medium text-muted-foreground/70 dark:bg-white/8"
           >
             {platform === "darwin" ? "⌘ + K" : "Ctrl + K"}
           </kbd>
         </button>
       )}
 
-      <div
-        className={cn(
-          "col-start-3 flex items-center gap-2",
-          isRemoteWorkspace && "max-sm:[&_button]:min-h-11"
-        )}
-      >
+      <div className="col-start-3 flex items-center gap-2">
         {!isSidePanelLayout && actions && (
           <div
             data-no-window-drag=""
@@ -148,7 +127,14 @@ export default function ControlPanelTopBar({
             {actions}
           </div>
         )}
-        {platform !== "darwin" && !isRemoteWorkspace && (
+        <div
+          data-no-window-drag=""
+          style={noDragStyle}
+          className={cn("flex items-center", platform === "darwin" && isSidePanelLayout && "ms-auto")}
+        >
+          <nimi-status-pill variant="compact" align="end" />
+        </div>
+        {platform !== "darwin" && (
           <div data-no-window-drag="" style={noDragStyle} className="ms-auto">
             <WindowControls />
           </div>

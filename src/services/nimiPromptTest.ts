@@ -1,4 +1,5 @@
 import { getNimiClient } from "./nimiClient";
+import NIMI_SLOTS from "../constants/nimiSlots.json";
 import ReasoningService from "./ReasoningService";
 import { resolvePrompt, wrapCleanupTranscript, type PromptKind } from "../config/prompts";
 import { getLanguageLabel } from "../utils/languageSupport";
@@ -15,9 +16,9 @@ export async function testNimiPrompt(input: {
   noModelMessage: string;
 }) {
   input.signal.throwIfAborted();
-  const selection = (await getNimiClient().aiConfig.get()).effectiveSelections.find(
-    (value) => value.capabilityContract === "text.generate"
-  );
+  const selection = (
+    await getNimiClient().aiConfig.get({ slotId: NIMI_SLOTS.text })
+  ).effectiveSelections.find((value) => value.capabilityContract === "text.generate");
   input.signal.throwIfAborted();
   if (selection?.state !== "ready") throw new Error(input.noModelMessage);
   const translate = input.kind === "translate";

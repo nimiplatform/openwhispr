@@ -62,6 +62,7 @@ import type {
   TranscriptionFile,
 } from "../../services/fileTranscription";
 import { MAX_SPEAKER_COUNT } from "../../constants/speakerDetection.json";
+import NIMI_SLOTS from "../../constants/nimiSlots.json";
 import BatchQueueView from "./BatchQueueView";
 import { generateNoteTitle } from "../../utils/generateTitle";
 import { getBaseLanguageCode } from "../../utils/languageSupport";
@@ -82,8 +83,6 @@ import { saveUploadNote, uploadTitleFallback } from "../../services/uploadNotes"
 import { isManagedTranscriptionActive } from "../../services/managedTranscription";
 import { UploadCompleteWarnings, UploadModelSettingsButton } from "./UploadAudioFeedback";
 import { isSupportedUploadFile, uploadFileUrlPattern } from "../../utils/uploadAudioFormats";
-import { isRemoteWorkspace, workspace } from "../../remote/context";
-import { chooseAudioFiles, stageAudioFiles } from "../../remote/files";
 import { downloadAudio, releaseAudioSource } from "../../services/audioSource";
 
 type UploadState = "idle" | "selected" | "downloading" | "transcribing" | "complete" | "error";
@@ -149,20 +148,11 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   const [file, setFile] = useState<{
     name: string;
     path: string;
-    fileId?: string;
     size: string;
     sizeBytes: number;
     fromUrl?: boolean;
     durationSeconds?: number | null;
   } | null>(null);
-  useEffect(() => {
-    if (!file?.fileId) return;
-    const captured = workspace(),
-      fileId = file.fileId;
-    return () => {
-      void captured.releaseUpload(fileId).catch(() => undefined);
-    };
-  }, [file?.fileId]);
   const [result, setResult] = useState<string | null>(null);
   const [partialWarning, setPartialWarning] = useState<{ failed: number; total: number } | null>(
     null
@@ -321,7 +311,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       controller = new AbortController();
       const signal = controller.signal;
       try {
-        const snapshot = await readNimiAIConfig(signal);
+        const snapshot = await readNimiAIConfig(signal, NIMI_SLOTS.transcribe);
         if (!canceled && currentRequest === request) {
           setProviderError(null);
           setProviderReady(
@@ -363,19 +353,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
 
   const handleBrowse = async () => {
     if (!isAudioFeatureAllowed(usePolicyStore.getState(), "upload")) return;
-    if (isRemoteWorkspace) {
-      try {
-        const files = await chooseAudioFiles();
-        if (files.length === 1 && !batch.isProcessing && !batch.hasQueue) {
-          setFile({ ...files[0], size: formatFileSize(files[0].sizeBytes) });
-          setState("selected");
-          setError(null);
-        } else if (files.length) batch.addFiles(files);
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-      }
-      return;
-    }
     const res = await window.electronAPI.selectAudioFile({ multiple: true });
     if (res.canceled) return;
 
@@ -405,26 +382,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   const handleDroppedFiles = async (files: File[]) => {
     if (!isAudioFeatureAllowed(usePolicyStore.getState(), "upload")) return;
     if (!files || files.length === 0) return;
-    if (isRemoteWorkspace) {
-      try {
-        const staged = await stageAudioFiles(files);
-        if (!mountedRef.current) {
-          const captured = workspace();
-          await Promise.allSettled(staged.map((f) => captured.releaseUpload(f.fileId)));
-          return;
-        }
-        if (staged.length === 1 && !batch.isProcessing && !batch.hasQueue) {
-          setFile({ ...staged[0], size: formatFileSize(staged[0].sizeBytes) });
-          setState("selected");
-          setError(null);
-        } else if (staged.length > 0) {
-          batch.addFiles(staged);
-        }
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-      }
-      return;
-    }
     const validFiles: Array<{ name: string; path: string; sizeBytes: number }> = [];
     const skippedNames: string[] = [];
     for (const f of files) {
@@ -461,10 +418,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   };
 
   const reset = () => {
-    if (file?.fileId)
-      void workspace()
-        .releaseUpload(file.fileId)
-        .catch(() => undefined);
     if (progressRef.current) clearInterval(progressRef.current);
     if (progressCleanupRef.current) progressCleanupRef.current();
     progressCleanupRef.current = null;
@@ -578,7 +531,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       // anything to abort; starting now would send, and bill, the whole upload.
       if (runId !== runIdRef.current) return;
       const res: FileTranscriptionResult = await transcribeFileWithSpeakers(
-        currentFile.fileId ? { fileId: currentFile.fileId } : currentFile.path,
+        currentFile.path,
         buildTranscriptionConfig(),
         diarization,
         currentFile.durationSeconds,
@@ -739,8 +692,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       setDownloadedSource(res.source);
       setFile({
         name: res.title,
-        path: typeof res.source === "string" ? res.source : "",
-        ...(typeof res.source === "string" ? {} : { fileId: res.source.fileId }),
+        path: res.source,
         size: formatFileSize(res.sizeBytes),
         sizeBytes: res.sizeBytes,
         fromUrl: true,
@@ -1040,7 +992,9 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
                 <Button
                   onClick={startBatchProcessing}
                   disabled={
-                    !uploadAllowedByPolicy || state === "downloading" || state === "transcribing"
+                    !uploadAllowedByPolicy ||
+                    state === "downloading" ||
+                    state === "transcribing"
                   }
                   className={PRIMARY_ACTION_CLASS}
                 >

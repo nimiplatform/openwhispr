@@ -309,8 +309,6 @@ function abortDisallowedRequests(handlers, snapshot, remoteStopped = false) {
 
 class IPCHandlers {
   constructor(managers) {
-    this.workspaceHandlers = new Map();
-    this.remoteMeetingNotes = new Set();
     this.environmentManager = managers.environmentManager;
     this.databaseManager = managers.databaseManager;
     this.clipboardManager = managers.clipboardManager;
@@ -395,82 +393,7 @@ class IPCHandlers {
   }
 
   registerWorkspaceHandler(channel, handler) {
-    const operation = require("./workspaceCommands").channels[channel];
-    if (!(this.workspaceHandlers instanceof Map)) this.workspaceHandlers = new Map();
-    if (!operation || this.workspaceHandlers.has(operation))
-      throw new Error("Invalid workspace operation registration");
-    this.workspaceHandlers.set(operation, handler);
     ipcMain.handle(channel, (_event, ...args) => handler(...args));
-  }
-
-  invokeWorkspace(operation, args) {
-    const handler = this.workspaceHandlers.get(operation);
-    if (!handler) throw new Error("This operation is unavailable in the remote workspace");
-    return handler(...args);
-  }
-
-  saveRecordingAudio(id, audioBuffer, metadata) {
-    const transcription = this.databaseManager.getTranscriptionById(id);
-    const timestamp = transcription?.timestamp || null;
-    const result = this.audioStorageManager.saveAudio(id, Buffer.from(audioBuffer), timestamp);
-    if (result.success) {
-      this.databaseManager.updateTranscriptionAudio(id, {
-        hasAudio: 1,
-        audioDurationMs: metadata?.durationMs || null,
-        provider: metadata?.provider || null,
-        model: metadata?.model || null,
-      });
-      const updated = this.databaseManager.getTranscriptionById(id);
-      if (updated) broadcastToWindows("transcription-updated", updated);
-    }
-    return result;
-  }
-
-  getWorkspaceIdentity() {
-    const state = tokenStore.getState();
-    const scope = accountScopeBinding.resolveActiveAccountScope({
-      ...state,
-      binding: accountScopeBinding.read(),
-    });
-    const accountId = this.databaseManager.activeAccountId;
-    if (
-      (state.token && (!scope || scope.accountId !== accountId)) ||
-      (!state.token && accountId != null)
-    )
-      throw new Error("Finish verifying the OpenWhispr business account on the PC.");
-    return { accountId: accountId ?? null, authGeneration: state.generation };
-  }
-
-  async getWorkspaceContext() {
-    const identity = this.getWorkspaceIdentity();
-    const policy = await this.readWorkspacePolicy();
-    const current = this.getWorkspaceIdentity();
-    if (
-      current.accountId !== identity.accountId ||
-      current.authGeneration !== identity.authGeneration
-    )
-      throw new Error("The PC business account changed. Reconnect to its current workspace.");
-    const retention = {
-      ...this._retentionSettings,
-      ready:
-        this._retentionSettingsSynced &&
-        (identity.accountId == null || this._retentionSettings.localHistoryPolicyResolved),
-    };
-    return { ...identity, policy, retention, version: appVersion, platform: process.platform };
-  }
-
-  assertRemoteHistoryWrite(audio = false) {
-    const account = this.getWorkspaceIdentity();
-    if (
-      !this._retentionSettingsSynced ||
-      (account.accountId != null && !this._retentionSettings.localHistoryPolicyResolved)
-    )
-      throw new Error("Wait for the PC App to load its history and privacy settings.");
-    if (
-      !this._retentionSettings.dataRetentionEnabled ||
-      (audio && this._retentionSettings.audioRetentionDays === 0)
-    )
-      throw new Error("This history retention is disabled in the PC App.");
   }
 
   createFolderWithEffects(name, spaceId, parentFolderId) {
@@ -2554,7 +2477,7 @@ class IPCHandlers {
       // A delayed renderer save must not remove a newer finite Job's already
       // committed words while this main-process recording still owns the note.
       if (
-        (id === meetingNoteId || this.remoteMeetingNotes?.has(id)) &&
+        id === meetingNoteId &&
         typeof updates.transcript === "string" &&
         updates.transcript.startsWith("[")
       ) {
@@ -6365,7 +6288,7 @@ class IPCHandlers {
       if (denied) throw Object.assign(new Error(denied.error), { code: denied.code });
     };
     const startMeetingTranscription = async (event, options = {}) => {
-      if (meetingTranscriptionStartInProgress || meetingNimi || this.remoteMeetingNotes?.size)
+      if (meetingTranscriptionStartInProgress || meetingNimi)
         return { success: false, error: "Operation in progress" };
       meetingTranscriptionStartInProgress = true;
       const recordingSessionId = options.sessionId;

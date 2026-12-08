@@ -2267,7 +2267,7 @@ export async function stopRecording(
       await cleanup();
       let diarizationSessionId: string | null = null;
       try {
-        if (recordingNoteDeleted && !recordingNoteDeletedByUser) {
+        if (!recordingNoteDeletedByUser && window.electronAPI?.getNote) {
           const lostNoteId = useMeetingRecordingStore.getState().recordingNoteId;
           if (lostNoteId != null) await startRecordingRescue(lostNoteId);
         }

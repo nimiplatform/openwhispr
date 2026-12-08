@@ -39,6 +39,7 @@ function rememberIdentity(error, identity) {
 async function runNimiAudioJob({
   ai,
   spec,
+  selection = undefined,
   signal,
   cancelSignal,
   assertCurrent,
@@ -71,7 +72,10 @@ async function runNimiAudioJob({
   const clientSubmissionId = randomUUID();
   let receipt;
   try {
-    receipt = await ai.scenarioJobs.submit(spec, { clientSubmissionId });
+    receipt = await ai.scenarioJobs.submit(spec, {
+      clientSubmissionId,
+      ...(selection ? { selection } : {}),
+    });
   } catch (error) {
     assertCurrent();
     if (!uncertainSubmission(error)) {
@@ -124,7 +128,10 @@ async function runNimiAudioJob({
       },
     };
     await runtime.observeNimiRuntimeScenarioJob({
-      ai: app.createNimiLocalAppRuntimeScenarioJobClient({ ...ai, scenarioJobs: api }),
+      ai: app.createNimiLocalAppRuntimeScenarioJobClient(
+        { ...ai, scenarioJobs: api },
+        selection ? { selection } : undefined
+      ),
       jobId,
       scenarioType,
       signal,

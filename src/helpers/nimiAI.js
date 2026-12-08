@@ -10,6 +10,7 @@ const businessAI = require("./nimiBusinessAI");
 const { describeTranscriptionOptionError } = require("./transcriptionOptionError");
 const { MAX_ENCODED_BYTES } = require("./screenContextCapture");
 const { runNimiAudioJob } = require("./nimiAsyncAudioJob");
+const NIMI_SLOTS = require("../constants/nimiSlots.json");
 let services;
 let generation = 0;
 let uploadOwner;
@@ -220,26 +221,42 @@ async function transcribe(scope, payload) {
     const final = (
       await trackAudioTask(
         scope,
-        runNimiAudioJob({
-          ai: scope.services.ai,
-          spec: {
-            type: "speech-transcribe",
+        (async () => {
+          const uploaded = await scope.services.ai.artifacts.upload({
             mimeType,
-            language,
-            prompt,
-            responseFormat: "",
-            timestamps,
-            diarization,
-            audioSource: { type: "bytes", bytes },
-          },
-          signal: scope.controller.signal,
-          cancelSignal: scope.cancelController.signal,
-          assertCurrent: () => assertObservationCurrent(scope),
-          onObservation: (response) => {
-            scope.audioObservation = response;
-          },
-          onCancel: (fact) => scope.cancellationFacts.push(fact),
-        })
+            bytes,
+          });
+          assertObservationCurrent(scope);
+          await businessAI.assertAllowed();
+          assertObservationCurrent(scope);
+          return runNimiAudioJob({
+            ai: scope.services.ai,
+            selection: { slotId: NIMI_SLOTS.transcribe },
+            spec: {
+              type: "speech-transcribe",
+              mimeType: uploaded.mimeType,
+              language,
+              prompt,
+              responseFormat: "",
+              timestamps,
+              diarization,
+              inputs: [
+                {
+                  role: "source",
+                  mediaKind: "audio",
+                  ref: { artifactId: uploaded.artifactId },
+                },
+              ],
+            },
+            signal: scope.controller.signal,
+            cancelSignal: scope.cancelController.signal,
+            assertCurrent: () => assertObservationCurrent(scope),
+            onObservation: (response) => {
+              scope.audioObservation = response;
+            },
+            onCancel: (fact) => scope.cancellationFacts.push(fact),
+          });
+        })()
       )
     ).job;
     await businessAI.assertAllowed();
@@ -322,6 +339,7 @@ async function editText(scope, text, systemPrompt, options = {}) {
     },
     {
       signal: scope.controller.signal,
+      selection: { slotId: NIMI_SLOTS.text },
       // Every model step obeys the public synchronous limit. Long materials
       // remain App-owned segmented work; cancellation spans every step/commit.
       timeoutMs: 120000,
@@ -774,7 +792,6 @@ function openMeetingWorkForRequester(input, callbacks) {
 }
 
 module.exports = {
-  workspaceCommands,
   async transcribeCliFile(input, signal) {
     if (Object.keys(input).some((key) => !["filePath", "language"].includes(key)))
       throw new Error("Select models in Nimi; CLI transcription accepts file and language only");
@@ -806,7 +823,7 @@ module.exports = {
     const abort = () => scope.controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
     try {
-      const snapshot = await scope.services.aiConfig.get();
+      const snapshot = await scope.services.aiConfig.get({ slotId: NIMI_SLOTS.transcribe });
       assertCurrent(scope);
       return snapshot.effectiveSelections.filter(
         (value) => value.capabilityContract === "audio.transcribe"

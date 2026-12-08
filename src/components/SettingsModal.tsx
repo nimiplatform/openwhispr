@@ -24,7 +24,6 @@ import SettingsPage from "./SettingsPage";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
 import { usePlansBillingRequest } from "./settings/billing/usePlansBillingRequest";
 import { useAuth } from "../hooks/useAuth";
-import { isRemoteWorkspace, workspace } from "../remote/context";
 import { workspaceCan } from "../lib/capabilities";
 import { settingsWorkspace } from "../lib/workspaceSwitcher";
 import {
@@ -167,51 +166,14 @@ export default function SettingsModal({
           : undefined
       }
     >
-      {isRemoteWorkspace &&
-      [
-        "account",
-        "plansBilling",
-        "workspaceGeneral",
-        "workspacePeople",
-        "workspaceTeamspaces",
-        "workspaceDeveloper",
-        "hotkeys",
-        "privacyData",
-        "system",
-      ].includes(activeSection) ? (
-        <section className="space-y-3 p-6">
-          <h2 className="text-lg font-semibold">Managed in the PC App</h2>
-          <p>
-            Business accounts, subscriptions, workspace administration, global shortcuts, system
-            capture and retention settings remain in the original OpenWhispr App. Changes to the PC
-            business account end this view; reconnect to read its current workspace.
-          </p>
-          {activeSection === "privacyData" && (
-            <p>
-              PC history retention:{" "}
-              {workspace().context.retention.ready
-                ? workspace().context.retention.dataRetentionEnabled
-                  ? "enabled"
-                  : "off"
-                : "waiting for PC settings"}
-              . Retained audio: {workspace().context.retention.audioRetentionDays} days.
-            </p>
-          )}
-          <p>
-            Speech-to-text and language-model settings use the same App configuration as the PC.
-            Your browser’s appearance and input preferences are stored separately.
-          </p>
-        </section>
-      ) : (
-        <SettingsPage
-          activeSection={activeSection}
-          onNavigateToSection={handleSectionChange}
-          initialSubTab={initialSubTab}
-          billingRequest={billingRequest}
-          onBillingRequestChange={setBillingRequest}
-          onOpenTeamspace={onOpenTeamspace}
-        />
-      )}
+      <SettingsPage
+        activeSection={activeSection}
+        onNavigateToSection={handleSectionChange}
+        initialSubTab={initialSubTab}
+        billingRequest={billingRequest}
+        onBillingRequestChange={setBillingRequest}
+        onOpenTeamspace={onOpenTeamspace}
+      />
     </SidebarModal>
   );
 }

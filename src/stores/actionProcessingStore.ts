@@ -5,6 +5,7 @@ import { compileSummaryActionPrompt, compileTemplatePrompt } from "../helpers/te
 import reasoningService from "../services/ReasoningService";
 import { getSettings } from "./settingsStore";
 import { getNimiClient } from "../services/nimiClient";
+import NIMI_SLOTS from "../constants/nimiSlots.json";
 import { appendDictionarySuffix } from "../config/prompts";
 import { getLlmDictionaryWords } from "../utils/snippets";
 import { generateNoteTitle } from "../utils/generateTitle";
@@ -370,9 +371,9 @@ export function runBackgroundAction(
 
   (async () => {
     try {
-      const selection = (await getNimiClient().aiConfig.get()).effectiveSelections.find(
-        (value) => value.capabilityContract === "text.generate"
-      );
+      const selection = (
+        await getNimiClient().aiConfig.get({ slotId: NIMI_SLOTS.text })
+      ).effectiveSelections.find((value) => value.capabilityContract === "text.generate");
       if (isCancelled()) return;
       if (selection?.state !== "ready")
         throw Object.assign(new Error(labels.noModel), { settingsTarget: "llms" });

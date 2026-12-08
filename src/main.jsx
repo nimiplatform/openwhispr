@@ -12,7 +12,8 @@ import { SettingsProvider } from "./hooks/useSettings";
 import { bindDocumentLanguage } from "./utils/i18nDocument";
 
 import i18n from "./i18n";
-import { installNimiShellRuntimeBridge } from "@nimiplatform/kit/shell/renderer/bridge";
+import { initNimiDesktopShell } from "./services/nimiClient";
+import { isControlPanelWindow } from "./utils/windowContext";
 // Self-hosted so it works offline and makes no network call — the "opsz" build
 // carries Inter's optical-size axis, so large display text picks up the Inter
 // Display shaping automatically. Declaring the face is global; only the
@@ -22,7 +23,9 @@ import "@fontsource-variable/caveat";
 import "./brandFonts";
 import "./index.css";
 
-installNimiShellRuntimeBridge();
+if (isControlPanelWindow()) {
+  initNimiDesktopShell();
+}
 bindDocumentLanguage(i18n, document.documentElement, import.meta.hot);
 
 // Keep one React owner for the native window through entry-module hot updates.

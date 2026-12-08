@@ -1,5 +1,4 @@
 const { BrowserWindow } = require("electron");
-const workspaceObservers = new Set();
 
 function broadcastToWindows(channel, data) {
   const windows = BrowserWindow.getAllWindows();
@@ -8,12 +7,6 @@ function broadcastToWindows(channel, data) {
       win.webContents.send(channel, data);
     }
   });
-  for (const observer of workspaceObservers) observer(channel, data);
 }
 
-function subscribeWorkspaceEvents(observer) {
-  workspaceObservers.add(observer);
-  return () => workspaceObservers.delete(observer);
-}
-
-module.exports = { broadcastToWindows, subscribeWorkspaceEvents };
+module.exports = { broadcastToWindows };

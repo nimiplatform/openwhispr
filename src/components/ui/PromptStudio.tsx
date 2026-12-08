@@ -11,6 +11,7 @@ import { useDialogs } from "../../hooks/useDialogs";
 import { useAgentName } from "../../utils/agentName";
 import { testNimiPrompt } from "../../services/nimiPromptTest";
 import { getNimiClient, NIMI_AI_CONFIG_CHANGED_EVENT } from "../../services/nimiClient";
+import NIMI_SLOTS from "../../constants/nimiSlots.json";
 import type { NimiAIConfigEffectiveSelection } from "@nimiplatform/sdk/ai";
 import logger from "../../utils/logger";
 import { getDefaultPromptText, type PromptKind } from "../../config/prompts";
@@ -66,7 +67,7 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
     const refresh = async () => {
       const current = ++sequence;
       try {
-        const snapshot = await getNimiClient().aiConfig.get();
+        const snapshot = await getNimiClient().aiConfig.get({ slotId: NIMI_SLOTS.text });
         if (active && current === sequence)
           setSelection(
             snapshot.effectiveSelections.find(
@@ -330,7 +331,9 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
                 ? selection.resource.local.label
                 : selection?.resource?.oneofKind === "cloud"
                   ? selection.resource.cloud.target.label
-                  : t("nimi.modelsTitle");
+                  : selection?.resource?.oneofKind === "external"
+                    ? selection.resource.external.target.displayName
+                    : t("nimi.modelsTitle");
             const displayProvider = "Nimi";
 
             return (

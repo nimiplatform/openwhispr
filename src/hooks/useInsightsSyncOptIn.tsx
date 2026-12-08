@@ -119,6 +119,11 @@ export function useInsightsSyncOptIn() {
   // Every claim, purge and new dictation broadcasts analytics-changed, so the
   // counts follow the rows without polling.
   useEffect(() => {
+    if (
+      !window.electronAPI?.countUnclaimedAnalyticsEvents ||
+      !window.electronAPI.countAnalyticsEventsAwaitingUpload
+    )
+      return;
     const refresh = () => {
       void refreshCounts().catch((error) => {
         console.error("Reading Insights Sync counts failed:", error);
