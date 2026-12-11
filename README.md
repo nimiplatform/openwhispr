@@ -1,4 +1,10 @@
-Current local development candidate: **OpenWhispr 1.10.6**. This iteration adds a Web and embedded Capacitor Android workspace to the existing PC product; it does not publish or replace the released 1.10.5 package. The source baseline is `7221655b` in the MIT-licensed OpenWhispr fork. The original PC data, business account, system integrations and development registration are preserved. User-selected scope is foreground recording, transcription/import, notes and the original assistant; Android IME/background keyboard, global OS shortcuts, automatic insertion and an iOS rewrite are outside this iteration. The original Expo `openwhispr-mobile` is unchanged.
+## Nimi desktop development
+
+Use Node 24.24.0 or later in the 24.x series and pnpm 10.34.9. Run `pnpm install --frozen-lockfile` to install the published SDK, App Shell, Kit, Vercel adapter and App Tools. Run `pnpm run typecheck` and `pnpm test` to check the desktop app.
+
+## OpenWhispr 1.10.6 development record
+
+This iteration adds a Web and embedded Capacitor Android workspace to the existing PC product; it does not publish or replace the released 1.10.5 package. The source baseline is `7221655b` in the MIT-licensed OpenWhispr fork. The original PC data, business account, system integrations and development registration are preserved. User-selected scope is foreground recording, transcription/import, notes and the original assistant; Android IME/background keyboard, global OS shortcuts, automatic insertion and an iOS rewrite are outside this iteration. The original Expo `openwhispr-mobile` is unchanged.
 
 Dependencies use complete local archives with explicit pnpm overrides: SDK 0.24.0-rc.2, Kit 0.24.0-rc.4, native 0.24.0-rc.1, App Tools 0.16.0-rc.2, Nimi Coding 0.7.0 and Vercel adapter 0.8.0-rc.1. The adapter's AI 7/provider 4 peer chain is installed (AI 7.0.173/provider 4.0.38); Electron remains 45. Archives are under `.nimi/local/packages/integration-20261114-android-http-rc.4` and `.nimi/local/packages/integration-20261114-vercel-adapter-rc.1`, with earlier candidates preserved. These local dependency resolutions are not release-registry proof.
 
