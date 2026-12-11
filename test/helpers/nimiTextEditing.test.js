@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
+const { buffer } = require("node:stream/consumers");
 const load = Module._load;
 Module._load = function (name, parent, main) {
   if (name === "electron")
@@ -25,7 +26,12 @@ async function publicImageClient(execute, upload) {
   return createNimiLocalAppAIConsumptionClient({
     text: { streamTurn: unused },
     scenarioJobs: { submit: unused, get: unused, subscribe: unused, cancel: unused },
-    artifacts: { read: unused, uploadStream: upload },
+    artifacts: {
+      read: unused,
+      upload: unused,
+      uploadStream: async (mimeType, chunks, signal) =>
+        upload({ mimeType, body: await buffer(chunks), signal }),
+    },
     voiceAssets: { list: unused, delete: unused },
     scenario: { execute },
   });
@@ -266,7 +272,7 @@ test("the original note editing command passes the real public SDK deadline and 
   const client = createNimiLocalAppAIConsumptionClient({
     text: { streamTurn: unused },
     scenarioJobs: { submit: unused, get: unused, subscribe: unused, cancel: unused },
-    artifacts: { read: unused, uploadStream: unused },
+    artifacts: { read: unused, upload: unused, uploadStream: unused },
     voiceAssets: { list: unused, delete: unused },
     scenario: {
       execute: async (input, options) => {
