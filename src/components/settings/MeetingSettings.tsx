@@ -2,7 +2,6 @@ import { useTranslation } from "react-i18next";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { Toggle } from "../ui/toggle";
 import { SettingsRow } from "../ui/SettingsSection";
-import NimiAISettings from "./NimiAISettings";
 
 export function MeetingSpeakerDetectionRow() {
   const { t } = useTranslation();
@@ -40,7 +39,6 @@ export function MeetingTranscriptionPanel() {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">{t("nimi.meetingModelRequirements")}</p>
-      <NimiAISettings initialCapability="audio.transcribe" />
       <MeetingSpeakerDetectionRow />
       <MeetingEchoCancellationRow />
     </div>

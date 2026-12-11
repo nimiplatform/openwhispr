@@ -7159,7 +7159,7 @@
     "startupUnavailable": "Diese Entwicklungsregistrierung unterstützt keinen Autostart bei der Anmeldung. Öffnen Sie die App über Nimi.",
     "desktopNotReady": "Starten Sie Nimi Desktop, melden Sie sich an und versuchen Sie es erneut.",
     "modelsTitle": "Nimi-Modelle",
-    "modelsDescription": "Wähle Sprach-, Text- und Embedding-Modelle in Nimi. Zugangsdaten bleiben bei Nimi.",
+    "modelsDescription": "Wähle über die Nimi-Schaltfläche am Fensterrand ein Sprachmodell für Diktate und ein Textmodell zum Bearbeiten aus.",
     "signInRequired": "Melde dich in Nimi Desktop an, um KI zu konfigurieren und zu nutzen. Geräte und Tastenkürzel kannst du jetzt einrichten.",
     "openNimi": "Nimi öffnen",
     "retry": "Erneut versuchen",

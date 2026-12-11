@@ -7159,7 +7159,7 @@
     "startupUnavailable": "此開發登記不支援開機自動啟動。請從 Nimi 開啟此應用程式。",
     "desktopNotReady": "請先啟動 Nimi Desktop 並完成登入，然後重試。",
     "modelsTitle": "Nimi 模型",
-    "modelsDescription": "在 Nimi 中選擇語音、文字和向量模型。憑證由 Nimi 保管。",
+    "modelsDescription": "點選視窗邊緣的 Nimi 按鈕，為聽寫選擇語音模型，為編輯選擇文字模型。",
     "signInRequired": "請在 Nimi Desktop 登入後設定和使用 AI。裝置與快捷鍵設定可以先完成。",
     "openNimi": "開啟 Nimi",
     "retry": "重試",

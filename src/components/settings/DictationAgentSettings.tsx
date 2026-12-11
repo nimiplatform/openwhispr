@@ -17,7 +17,6 @@ import { Button } from "../ui/button";
 import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../ui/SettingsSection";
 import PermissionCard from "../ui/PermissionCard";
 import PromptStudio from "../ui/PromptStudio";
-import NimiAISettings from "./NimiAISettings";
 
 export default function DictationAgentSettings() {
   const { t } = useTranslation();
@@ -168,8 +167,6 @@ export default function DictationAgentSettings() {
           </SettingsRow>
         </SettingsPanelRow>
       </SettingsPanel>
-
-      {useDictationAgent && <NimiAISettings initialCapability="text.generate" />}
 
       {/* Screen context is a voice-agent sub-feature: hidden when an org
           blocks the agent, since enabling it would grant screen-capture

@@ -127,13 +127,6 @@ export default function ControlPanelTopBar({
             {actions}
           </div>
         )}
-        <div
-          data-no-window-drag=""
-          style={noDragStyle}
-          className={cn("flex items-center", platform === "darwin" && isSidePanelLayout && "ms-auto")}
-        >
-          <nimi-status-pill variant="compact" align="end" />
-        </div>
         {platform !== "darwin" && (
           <div data-no-window-drag="" style={noDragStyle} className="ms-auto">
             <WindowControls />

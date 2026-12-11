@@ -4,7 +4,7 @@ Dictate into any application with a global shortcut, record multi-speaker meetin
 
 ## Transcribe and take notes
 
-1. Launch OpenWhispr from Nimi Home. Under **Settings → Speech-to-Text** (or from the Nimi status pill in the top bar), select models for transcription, writing & notes, note search embeddings, and speaker recognition.
+1. Open the **Nimi** button at the edge of the OpenWhispr control panel. Choose a transcription model for dictation. Editing, semantic note search and speaker matching use separate models you can set up as needed.
 2. Press your dictation shortcut to dictate directly into another application, start a meeting recording from **Notes**, or open **Upload** to import an audio or video file. Enable speaker detection when you want speaker turns and have configured a speaker recognition model.
 3. Open any saved note to read the transcript, run AI note actions, chat across your notes, edit, or export. Review names, numbers, and speaker labels before sharing.
 

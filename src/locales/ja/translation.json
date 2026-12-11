@@ -7159,7 +7159,7 @@
     "startupUnavailable": "この開発登録はログイン時の自動起動に対応していません。Nimi からアプリを開いてください。",
     "desktopNotReady": "Nimi Desktop を起動してログインを完了し、もう一度お試しください。",
     "modelsTitle": "Nimiのモデル",
-    "modelsDescription": "音声、テキスト、埋め込みのモデルをNimiで選択します。認証情報はNimiが管理します。",
+    "modelsDescription": "ウィンドウ端の Nimi ボタンから、音声入力用の音声モデルと編集用のテキストモデルを選択します。",
     "signInRequired": "AIの設定と利用にはNimi Desktopへのサインインが必要です。デバイスとショートカットの設定は先に完了できます。",
     "openNimi": "Nimiを開く",
     "retry": "再試行",

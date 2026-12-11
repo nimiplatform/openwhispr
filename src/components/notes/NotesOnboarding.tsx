@@ -1,4 +1,4 @@
-import NimiAISettings from "../settings/NimiAISettings";
+import NIMI_SLOTS from "../../constants/nimiSlots.json";
 import { useState, useEffect, useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
@@ -142,7 +142,7 @@ export default function NotesOnboarding({ onComplete }: NotesOnboardingProps) {
         <div className={cn(CARD_CLASS, CARD_IDLE_CLASS, "space-y-4 p-5")}>
           <h2 className="text-sm font-medium">{t("notes.onboarding.llm.title")}</h2>
           <p className="text-sm text-muted-foreground">{t("notes.onboarding.llm.description")}</p>
-          <NimiAISettings initialCapability="text.generate" />
+          <nimi-model-pill slot-id={NIMI_SLOTS.text} />
         </div>
 
         {/* System Audio Permission */}

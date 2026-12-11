@@ -7159,7 +7159,7 @@
     "startupUnavailable": "This development registration cannot start at login. Open this app from Nimi.",
     "desktopNotReady": "Start Nimi Desktop, finish signing in, then try again.",
     "modelsTitle": "Nimi models",
-    "modelsDescription": "Choose speech, text and embedding models in Nimi. Credentials stay with Nimi.",
+    "modelsDescription": "Use the Nimi button at the edge of the window to choose a speech model for dictation and a text model for editing.",
     "signInRequired": "Sign in to Nimi Desktop to configure and use AI. You can finish device and shortcut setup now.",
     "openNimi": "Open Nimi",
     "retry": "Try again",

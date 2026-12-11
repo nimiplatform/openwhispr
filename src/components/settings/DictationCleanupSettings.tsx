@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import type { InferenceMode } from "../../types/electron";
 import { SettingsPanel, SettingsPanelRow, SettingsRow } from "../ui/SettingsSection";
 import { Toggle } from "../ui/toggle";
-import NimiAISettings from "./NimiAISettings";
 
 interface Props {
   enabled: boolean;
@@ -36,7 +35,6 @@ export default function DictationCleanupSettings({
         </SettingsPanelRow>
       </SettingsPanel>
 
-      <NimiAISettings initialCapability="text.generate" />
       {enabled && children}
     </div>
   );

@@ -1,5 +1,4 @@
-import NimiAISettings from "./settings/NimiAISettings";
-import { Button as NimiSetupButton } from "./ui/button";
+import { Button } from "./ui/button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import UseCaseStep from "./onboarding/UseCaseStep";
@@ -716,15 +715,14 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
               title={t("nimi.modelsTitle")}
               description={t("nimi.modelsDescription")}
             />
-            <NimiAISettings />
-            <NimiSetupButton
+            <Button
               onClick={() => {
                 setAuthPath(isSignedIn ? "account" : "guest");
                 goTo("permissions");
               }}
             >
               {t("common.continue")}
-            </NimiSetupButton>
+            </Button>
           </div>
         );
 
@@ -978,10 +976,13 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       case "setup-choice":
         return (
           <div className="h-full w-full space-y-6 p-6">
-            <NimiAISettings />
-            <NimiSetupButton disabled={isFinishing} onClick={() => void finalizeOnboarding()}>
+            <OnboardingStepHeader
+              title={t("nimi.modelsTitle")}
+              description={t("nimi.modelsDescription")}
+            />
+            <Button disabled={isFinishing} onClick={() => void finalizeOnboarding()}>
               {t("common.continue")}
-            </NimiSetupButton>
+            </Button>
           </div>
         );
     }

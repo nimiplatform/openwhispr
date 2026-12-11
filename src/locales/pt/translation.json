@@ -7187,7 +7187,7 @@
     "startupUnavailable": "Este registro de desenvolvimento não permite iniciar automaticamente. Abra o app pelo Nimi.",
     "desktopNotReady": "Inicie o Nimi Desktop, conclua o login e tente novamente.",
     "modelsTitle": "Modelos Nimi",
-    "modelsDescription": "Escolha modelos de voz, texto e embeddings no Nimi. As credenciais permanecem no Nimi.",
+    "modelsDescription": "Use o botão Nimi na borda da janela para escolher um modelo de voz para ditado e um modelo de texto para edição.",
     "signInRequired": "Entre no Nimi Desktop para configurar e usar a IA. Você pode configurar dispositivos e atalhos agora.",
     "openNimi": "Abrir Nimi",
     "retry": "Tentar novamente",

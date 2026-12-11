@@ -1,7 +1,7 @@
+import NIMI_SLOTS from "../constants/nimiSlots.json";
 import { openDesktopIntent } from "@nimiplatform/app-shell/runtime";
 import { createNimiDesktopOpenRequestId } from "@nimiplatform/sdk/app";
 import CreatorLinkField from "./CreatorLinkField";
-import NimiAISettings from "./settings/NimiAISettings";
 import React, { useState, useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
@@ -474,7 +474,6 @@ function NoteFormattingSettings() {
           </SettingsRow>
         </SettingsPanelRow>
       </SettingsPanel>
-      <NimiAISettings initialCapability="text.generate" />
     </div>
   );
 }
@@ -3558,7 +3557,6 @@ EOF`,
             }
             renderDictation={() => (
               <div className="space-y-4">
-                <NimiAISettings initialCapability="audio.transcribe" />
                 <SettingsRow
                   label={t("settingsPage.transcription.transcriptionPreview")}
                   description={t("settingsPage.transcription.transcriptionPreviewDescription")}
@@ -3573,7 +3571,11 @@ EOF`,
               </div>
             )}
             renderNoteRecording={() => <MeetingTranscriptionPanel />}
-            renderUpload={() => <NimiAISettings initialCapability="audio.transcribe" />}
+            renderUpload={() => (
+              <SettingsRow label={t("settingsModal.sections.speechToText.label")}>
+                <nimi-model-pill slot-id={NIMI_SLOTS.transcribe} />
+              </SettingsRow>
+            )}
           />
         </TabPanel>
       )}

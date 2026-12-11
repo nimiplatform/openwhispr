@@ -8,7 +8,6 @@ import { Toggle } from "../ui/toggle";
 import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../ui/SettingsSection";
 import PromptStudio from "../ui/PromptStudio";
 import LanguageSelector from "../ui/LanguageSelector";
-import NimiAISettings from "./NimiAISettings";
 
 const TARGET_OPTIONS = registry.languages
   .filter((l) => l.code !== "auto")
@@ -144,8 +143,6 @@ export default function DictationTranslationSettings() {
               {t("dictationTranslation.targetLanguageMissing")}
             </p>
           )}
-
-          <NimiAISettings initialCapability="text.generate" />
 
           <div className="border-t border-border/70 pt-6">
             <SectionHeader
