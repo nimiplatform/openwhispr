@@ -25,7 +25,7 @@ async function publicImageClient(execute, upload) {
   return createNimiLocalAppAIConsumptionClient({
     text: { streamTurn: unused },
     scenarioJobs: { submit: unused, get: unused, subscribe: unused, cancel: unused },
-    artifacts: { read: unused, upload },
+    artifacts: { read: unused, uploadStream: upload },
     voiceAssets: { list: unused, delete: unused },
     scenario: { execute },
   });
@@ -68,7 +68,7 @@ test("Nimi selection edit carries the same image from the renderer branch throug
         return {
           artifactId: "fixture-image",
           mimeType: input.mimeType,
-          sizeBytes: input.bytes.length,
+          sizeBytes: input.body.length,
         };
       }
     ),
@@ -117,7 +117,7 @@ test("Nimi selection edit carries the same image from the renderer branch throug
   assert.deepEqual(payloads[0].screenContext, imageInput);
   assert.equal(payloads[0].requireCompleteOutput, true);
   assert.equal(uploads.length, 1);
-  assert.deepEqual(Buffer.from(uploads[0].bytes), Buffer.from(imageInput.data, "base64"));
+  assert.deepEqual(Buffer.from(uploads[0].body), Buffer.from(imageInput.data, "base64"));
   assert.equal(calls.length, 1);
   assert.match(calls[0].spec.messages[0].text, /screenshot/i);
   assert.match(calls[0].spec.messages[0].text, /SELECTION EDITING MODE/);
@@ -233,7 +233,7 @@ test("cancellation or session invalidation during image upload cannot dispatch o
               resolve({
                 artifactId: "fixture-image",
                 mimeType: input.mimeType,
-                sizeBytes: input.bytes.length,
+                sizeBytes: input.body.length,
               });
             beganUpload();
           })
@@ -266,7 +266,7 @@ test("the original note editing command passes the real public SDK deadline and 
   const client = createNimiLocalAppAIConsumptionClient({
     text: { streamTurn: unused },
     scenarioJobs: { submit: unused, get: unused, subscribe: unused, cancel: unused },
-    artifacts: { read: unused, upload: unused },
+    artifacts: { read: unused, uploadStream: unused },
     voiceAssets: { list: unused, delete: unused },
     scenario: {
       execute: async (input, options) => {

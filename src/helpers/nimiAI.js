@@ -222,9 +222,10 @@ async function transcribe(scope, payload) {
       await trackAudioTask(
         scope,
         (async () => {
-          const uploaded = await scope.services.ai.artifacts.upload({
+          const uploaded = await scope.services.ai.artifacts.uploadStream({
             mimeType,
-            bytes,
+            body: bytes,
+            signal: scope.controller.signal,
           });
           assertObservationCurrent(scope);
           await businessAI.assertAllowed();
@@ -313,9 +314,10 @@ async function editText(scope, text, systemPrompt, options = {}) {
   assertCurrent(scope);
   let userMessage = { role: "user", text };
   if (imageBytes) {
-    const uploaded = await scope.services.ai.artifacts.upload({
-      bytes: imageBytes,
+    const uploaded = await scope.services.ai.artifacts.uploadStream({
+      body: imageBytes,
       mimeType: imageMime,
+      signal: scope.controller.signal,
     });
     assertCurrent(scope);
     await businessAI.assertAllowed();

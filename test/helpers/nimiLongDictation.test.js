@@ -68,7 +68,7 @@ function bindJobs(submissions, cancelAt, manager, prompts, rejectPrompt) {
   ai.bindServices({
     ai: {
       artifacts: {
-        upload: async ({ mimeType, bytes }) => {
+        uploadStream: async ({ mimeType, body: bytes }) => {
           const artifactId = `long-dictation-artifact-${++artifactSeq}`;
           artifacts.set(artifactId, Buffer.from(bytes));
           return { artifactId, mimeType, sizeBytes: bytes.byteLength };

@@ -40,7 +40,7 @@ async function fixture(t, options = {}) {
   const client = createNimiLocalAppAIConsumptionClient({
     text: { streamTurn: unused },
     scenario: { execute: unused },
-    artifacts: { read: unused, upload: unused },
+    artifacts: { read: unused, uploadStream: unused },
     voiceAssets: { list: unused, delete: unused },
     scenarioJobs: {
       submit: async (spec, submission) => {

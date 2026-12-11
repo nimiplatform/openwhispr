@@ -52,7 +52,7 @@ function harness() {
     },
     ai: {
       artifacts: {
-        async upload({ mimeType, bytes }) {
+        async uploadStream({ mimeType, body: bytes }) {
           const artifactId = `speaker-artifact-${++artifactSeq}`;
           artifacts.set(artifactId, Buffer.from(bytes));
           return { artifactId, mimeType, sizeBytes: bytes.byteLength };

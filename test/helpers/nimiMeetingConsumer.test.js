@@ -269,7 +269,7 @@ ai.bindServices({
   },
   ai: {
     artifacts: {
-      upload: async ({ mimeType, bytes }) => {
+      uploadStream: async ({ mimeType, body: bytes }) => {
         const artifactId = `meeting-artifact-${++uploadedAudioArtifactSeq}`;
         uploadedAudioArtifacts.set(artifactId, Buffer.from(bytes));
         return { artifactId, mimeType, sizeBytes: bytes.byteLength };

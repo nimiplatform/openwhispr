@@ -106,9 +106,10 @@ class SpeakerEmbeddings {
       const selection = await selectionIdentity();
       await businessAI.assertAllowed();
       assertCurrent();
-      const uploaded = await services.ai.artifacts.upload({
+      const uploaded = await services.ai.artifacts.uploadStream({
         mimeType: "audio/wav",
-        bytes,
+        body: bytes,
+        signal: controller.signal,
       });
       await businessAI.assertAllowed();
       assertCurrent();
