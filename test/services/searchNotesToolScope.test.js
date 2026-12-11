@@ -58,9 +58,10 @@ const cloudAnswering = (rows) => async (_query, _limit, _scope, spaceId) => ({
 });
 
 let calls;
-test.beforeEach(async () => {
+test.beforeEach(async (t) => {
   calls = { semantic: [], keyword: [] };
-  global.window = {
+  const { window } = installBrowserGlobals(t);
+  Object.assign(window, {
     location: { origin: "https://desktop.test" },
     __NIMI_ELECTRON_TEST__: {
       invoke: async (command, payload) => {
@@ -102,7 +103,7 @@ test.beforeEach(async () => {
         { id: 103, name: "Beta docs", space_id: 3 },
       ],
     },
-  };
+  });
   const auth = await import("../../src/lib/authRequestContext.ts");
   auth.resetAuthRequestContextForTests();
   global.window.electronAPI.authGetTokenState = async () => ({
@@ -119,10 +120,6 @@ test.beforeEach(async () => {
     },
   });
   assert.equal(auth.commitValidatedAuthContext(1, "account-a"), true);
-});
-
-test.afterEach(() => {
-  delete global.window;
 });
 
 const loadSearch = async () =>
@@ -454,7 +451,6 @@ test("a limit past the API maximum is clamped for every strategy", async (t) => 
 });
 
 test("registry uses main's signed-in and Backup-enabled cloud-search gate", async (t) => {
-  installBrowserGlobals(t, { window: { electronAPI: global.window.electronAPI } });
   const { NotesService } = await import("../../src/services/NotesService.ts");
   const search = t.mock.method(NotesService, "search", async () => ({
     notes: [cloudRow("cloud-alpha", "Alpha cloud plan")],

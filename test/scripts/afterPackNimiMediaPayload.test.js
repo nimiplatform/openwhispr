@@ -17,6 +17,7 @@ function payload(t) {
       "resources/app.asar.unpacked/node_modules/ps-list/vendor/fastlist-test.exe"
     ),
     keyListener: path.join(root, "resources/bin/windows-key-listener.exe"),
+    fastPaste: path.join(root, "resources/bin/windows-fast-paste.exe"),
   };
   for (const file of Object.values(files)) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -32,6 +33,7 @@ for (const [name, message] of [
   ["ffmpeg", /ffmpeg-static/],
   ["processList", /fastlist/],
   ["keyListener", /windows-key-listener/],
+  ["fastPaste", /windows-fast-paste/],
 ]) {
   test("required media/capture payload still rejects missing " + name, (t) => {
     const { files, context } = payload(t);
