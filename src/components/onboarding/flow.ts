@@ -1,5 +1,6 @@
 import { SIGN_IN_PROMPTED_AT_KEY } from "../../utils/requestSignIn";
 import { PENDING_GRAPHICS_PACK_KEY, PENDING_LOCAL_MODELS_KEY } from "./pendingLocalModels";
+import { USE_CASE_IDS } from "./useCases";
 import type { PermissionGuideId } from "../../types/permissionGuide";
 
 export const ONBOARDING_SESSION_KEY = "nimiOnboardingSession";
@@ -89,19 +90,6 @@ export interface OnboardingSession {
   permissionGuide: PermissionGuideId | null;
   resume: OnboardingResumeState;
 }
-
-// Dictation first, then Notes (the meeting recorder and its calendar
-// connections), then the assistant: the assistant demo suggests meeting times
-// from whatever calendar the Notes step connected.
-const ACCOUNT_ROUTE: OnboardingStepId[] = [
-  "auth",
-  "permissions",
-  "languages",
-  "use-cases",
-  "dictation-hotkey",
-  "dictation-demo",
-  "notes",
-];
 
 // Canonical flow order, independent of any one route. reconcileStepWithRoute uses
 // it to clamp backwards instead of jumping to the end of the route.
@@ -216,8 +204,18 @@ export function resetOnboardingProgress(storage: OnboardingStorage): void {
   storage.setItem(LEGACY_ONBOARDING_STEP_KEY, "0");
 }
 
-export function getOnboardingRoute({ agentAllowed }: { agentAllowed: boolean }): OnboardingStepId[] {
-  const route = [...ACCOUNT_ROUTE];
+export function getOnboardingRoute({
+  agentAllowed,
+  useCases = [],
+}: {
+  agentAllowed: boolean;
+  useCases?: readonly string[];
+}): OnboardingStepId[] {
+  const route: OnboardingStepId[] = ["auth", "permissions", "languages", "use-cases"];
+  if (useCases.length === 1 && useCases[0] === USE_CASE_IDS.upload) return route;
+
+  // The assistant demo uses the calendar connected in Notes.
+  route.push("dictation-hotkey", "dictation-demo", "notes");
   if (agentAllowed) route.push("assistant-hotkey", "assistant-demo");
   return route;
 }

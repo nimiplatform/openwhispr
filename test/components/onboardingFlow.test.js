@@ -34,6 +34,16 @@ const load = () => {
   return cachedFlowPromise;
 };
 
+test("file-only users can finish without registering dictation or assistant keys", async () => {
+  const { getOnboardingRoute, getNextOnboardingStep, reconcileStepWithRoute } = await load();
+  const files = getOnboardingRoute({ agentAllowed: true, useCases: ["upload"] });
+  assert.equal(getNextOnboardingStep("use-cases", files), null);
+  assert.equal(reconcileStepWithRoute("assistant-hotkey", files), "use-cases");
+  const mixed = getOnboardingRoute({ agentAllowed: true, useCases: ["upload", "dictation"] });
+  assert.equal(getNextOnboardingStep("use-cases", mixed), "dictation-hotkey");
+  assert.ok(mixed.includes("assistant-hotkey"));
+});
+
 test("account flow includes the complete guided setup", async () => {
   const { getOnboardingRoute } = await load();
   assert.deepEqual(

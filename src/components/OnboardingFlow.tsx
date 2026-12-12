@@ -291,7 +291,10 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     screenRecordingGranted,
   ]);
 
-  const route = useMemo(() => getOnboardingRoute({ agentAllowed }), [agentAllowed]);
+  const route = useMemo(
+    () => getOnboardingRoute({ agentAllowed, useCases: settings.onboardingUseCases }),
+    [agentAllowed, settings.onboardingUseCases]
+  );
   const currentStepId = reconcileStepWithRoute(session.currentStepId, route);
   const compact = COMPACT_STEPS.has(currentStepId);
   const windowMode = getOnboardingWindowMode(currentStepId);
@@ -572,7 +575,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       settings.setPreferredLanguage(
         settings.spokenLanguages.length === 1 ? settings.spokenLanguages[0] : "auto"
       );
-    } else if (currentStepId === "use-cases") {
+    } else if (currentStepId === "use-cases" && !isSetupDecisionStep(currentStepId, route)) {
       syncUseCases();
     } else if (currentStepId === "dictation-hotkey") {
       const registered = await registerHotkey(withExtraDictationHotkeys(dictationHotkey));
@@ -944,7 +947,9 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         onSkip={showsSkip ? () => void continueFromCurrentStep() : undefined}
         continueLabel={
           currentStepId === "use-cases"
-            ? t("onboarding.useCase.proceedToSetup")
+            ? isSetupDecisionStep(currentStepId, route)
+              ? t("common.done")
+              : t("onboarding.useCase.proceedToSetup")
             : t("common.continue")
         }
         skipLabel={t("common.skip")}

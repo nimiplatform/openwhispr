@@ -27,7 +27,7 @@ pnpm dev
 
 Open the control panel and choose a speech recognition model from the Nimi button at the edge of the window. Text editing, note retrieval and speaker matching have separate selections. Account, calendar and workspace settings remain in OpenWhispr.
 
-Run `pnpm typecheck`, `pnpm run i18n:check` and `pnpm test` before packaging. The tests rebuild SQLite for Node. Run `pnpm build:electron:production` on Windows to rebuild the native module for Electron and assemble an unsigned app directory.
+Desktop development uses the native SQLite binary supplied with the dependency. Run `pnpm typecheck`, `pnpm run i18n:check` and `pnpm test` before packaging. On Windows, `pnpm build:electron:production` rebuilds native dependencies, assembles the unsigned application and tests its packaged SQLite binding.
 
 ## Original OpenWhispr project
 
