@@ -7168,6 +7168,7 @@
   },
   "nimi": {
     "transcriptionSpeakerOptionsUnsupported": "La richiesta di trascrizione è stata rifiutata. L’attività richiede intervalli dei parlanti. Controlla la configurazione Nimi, il formato audio, la lingua, il vocabolario e le altre opzioni. Le registrazioni salvate si aprono dal file originale della nota. Motivo: {{reason}}",
+    "transcribeWithoutTimestamps": "Trascrivi di nuovo senza timestamp",
     "transcriptionTimingUnsupported": "La richiesta di trascrizione è stata rifiutata. L’attività richiede informazioni temporali. Controlla la configurazione Nimi, il formato audio, la lingua, il vocabolario e le altre opzioni prima di riprovare la registrazione salvata. Motivo: {{reason}}",
     "meetingModelRequirements": "Le riunioni richiedono tempi reali delle parole. Per distinguere le voci, scegli in Nimi un modello che supporti anche la separazione dei parlanti. La disponibilità non garantisce queste opzioni.",
     "sessionConnectionTitle": "Connessione Nimi non disponibile",

@@ -7146,6 +7146,7 @@
   },
   "nimi": {
     "transcriptionSpeakerOptionsUnsupported": "Diese Transkriptionsanfrage wurde abgelehnt. Die Aufgabe fordert Sprecherintervalle an. Prüfe die Nimi-Konfiguration sowie Audioformat, Sprache, Wörterbuch und weitere Anfrageoptionen. Gespeicherte Aufnahmen lassen sich über die Originaldatei der Notiz öffnen. Grund: {{reason}}",
+    "transcribeWithoutTimestamps": "Erneut ohne Zeitstempel transkribieren",
     "transcriptionTimingUnsupported": "Diese Transkriptionsanfrage wurde abgelehnt. Die Aufgabe fordert Zeitinformationen an. Prüfe die Nimi-Konfiguration sowie Audioformat, Sprache, Wörterbuch und weitere Anfrageoptionen, bevor du die gespeicherte Aufnahme erneut verarbeitest. Grund: {{reason}}",
     "meetingModelRequirements": "Meetings benötigen echte Wortzeiten. Zur Unterscheidung von Sprechern muss das Sprachmodell auch Sprechertrennung unterstützen. Verfügbarkeit allein bestätigt diese Optionen nicht.",
     "sessionConnectionTitle": "Nimi-Verbindung nicht verfügbar",

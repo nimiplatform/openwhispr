@@ -8,7 +8,7 @@ const COMPLETION_WARNING = "mt-3 max-w-md text-center text-[13px] leading-relaxe
 interface UploadModelSettingsButtonProps {
   label: string;
   actionLabel: string;
-  onOpenSettings?: (section: string) => void;
+  onOpenSettings?: () => void;
   className?: string;
 }
 
@@ -21,7 +21,7 @@ export function UploadModelSettingsButton({
   return (
     <button
       type="button"
-      onClick={() => onOpenSettings?.("uploadTranscription")}
+      onClick={() => onOpenSettings?.()}
       // WCAG 2.5.3: keep the visible label inside the accessible name, so the
       // model stays announced and voice control can still target the button.
       aria-label={`${label}, ${actionLabel}`}

@@ -7174,6 +7174,7 @@
   },
   "nimi": {
     "transcriptionSpeakerOptionsUnsupported": "Esta solicitação de transcrição foi recusada. A tarefa solicita intervalos de falantes. Verifique a configuração do Nimi, o formato de áudio, o idioma, o vocabulário e as demais opções. As gravações salvas podem ser abertas pelo arquivo original da nota. Motivo: {{reason}}",
+    "transcribeWithoutTimestamps": "Transcrever novamente sem marcas de tempo",
     "transcriptionTimingUnsupported": "Esta solicitação de transcrição foi recusada. A tarefa solicita informações de tempo. Verifique a configuração do Nimi, o formato de áudio, o idioma, o vocabulário e as demais opções antes de tentar novamente a gravação salva. Motivo: {{reason}}",
     "meetingModelRequirements": "Reuniões precisam de tempos reais das palavras. Para distinguir falantes, escolha no Nimi um modelo que também os separe. Estar disponível não confirma essas opções.",
     "sessionConnectionTitle": "Conexão com Nimi indisponível",

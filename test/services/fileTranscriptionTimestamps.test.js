@@ -23,6 +23,21 @@ async function load(t, result) {
   return { calls, ...(await vite.ssrLoadModule("/services/fileTranscription.ts")) };
 }
 
+test("plain transcript keeps the uploaded audio for the note and never disables required speaker timing", async (t) => {
+  const h = await load(t, { success: true, text: "Plain transcript", segments: [] });
+  for (const enabled of [false, true]) {
+    await h.transcribeFileWithSpeakers(
+      "/tmp/note.wav",
+      { language: "en" },
+      { enabled, numSpeakers: null },
+      8,
+      { requestId: enabled ? "with-speakers" : "plain", timestamps: false }
+    );
+  }
+  assert.deepEqual(h.calls.map(([, payload]) => payload.timestamps), [false, true]);
+  assert.ok(h.calls.every(([, payload]) => payload.retainForNote));
+});
+
 test("timestamps, request identity and cancellation reach the Nimi Host unchanged", async (t) => {
   const result = {
     success: true,

@@ -7146,6 +7146,7 @@
   },
   "nimi": {
     "transcriptionSpeakerOptionsUnsupported": "本次转写请求被拒绝。本任务要求说话人分段。请检查 Nimi 配置、音频格式、语言、词典及其他请求选项。已保存的录音可从笔记的“原始文件”重新打开。原因：{{reason}}",
+    "transcribeWithoutTimestamps": "不带时间戳重新转写",
     "transcriptionTimingUnsupported": "本次转写请求被拒绝。本任务要求时间信息。请检查 Nimi 配置、音频格式、语言、词典及其他请求选项，再重试已保存的录音。原因：{{reason}}",
     "meetingModelRequirements": "会议需要真实的逐字时间信息。若要区分说话人，请在 Nimi 中选择同时支持说话人分离的语音模型。模型可用并不代表支持这些选项。",
     "sessionConnectionTitle": "Nimi 连接不可用",

@@ -7146,6 +7146,7 @@
   },
   "nimi": {
     "transcriptionSpeakerOptionsUnsupported": "This transcription request was rejected. The task requests speaker intervals. Check the Nimi configuration and the audio format, language, vocabulary and other request options. Saved recordings can be reopened from the note’s Original file. Reason: {{reason}}",
+    "transcribeWithoutTimestamps": "Transcribe again without timestamps",
     "transcriptionTimingUnsupported": "This transcription request was rejected. The task requests timing information. Check the Nimi configuration and the audio format, language, vocabulary and other request options before retrying a saved recording. Reason: {{reason}}",
     "meetingModelRequirements": "Meetings need real word timing. To distinguish speakers, choose a speech model that also supports speaker separation in Nimi. Model availability alone does not confirm support for these options.",
     "sessionConnectionTitle": "Nimi connection unavailable",

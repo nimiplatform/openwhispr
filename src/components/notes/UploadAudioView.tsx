@@ -137,7 +137,7 @@ function parseBatchUrls(text: string): { valid: string[]; skipped: number } {
 
 interface UploadAudioViewProps {
   onNoteCreated?: (noteId: number, folderId: number | null) => void;
-  onOpenSettings?: (section: string) => void;
+  onOpenSettings?: () => void;
 }
 
 export default function UploadAudioView({ onNoteCreated, onOpenSettings }: UploadAudioViewProps) {
@@ -474,7 +474,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     });
   }, [t]);
 
-  const handleTranscribe = async () => {
+  const handleTranscribe = async (timestamps = true) => {
     if (!file || batch.isProcessing) return;
     const policy = usePolicyStore.getState();
     if (!isAudioFeatureAllowed(policy, "upload")) {
@@ -531,7 +531,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
         buildTranscriptionConfig(),
         diarization,
         currentFile.durationSeconds,
-        { requestId, timestamps: true, signal: controller.signal }
+        { requestId, timestamps, signal: controller.signal }
       );
 
       if (runId !== runIdRef.current) return;
@@ -608,11 +608,8 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       if (errorKey) {
         setError(t(`notes.upload.${errorKey}`));
       } else {
-        setError(
-          err instanceof Error
-            ? describeProviderError(err, t).description
-            : t("notes.upload.errorOccurred")
-        );
+        // The Electron bridge can reject with a structured error from another realm.
+        setError(describeProviderError(err, t).description || t("notes.upload.errorOccurred"));
       }
       setState("error");
     } finally {
@@ -831,7 +828,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
           </div>
         )}
         {state === "idle" && providerReady === false && (
-          <NoProviderView t={t} onOpenSettings={() => onOpenSettings?.("uploadTranscription")} />
+          <NoProviderView t={t} onOpenSettings={() => onOpenSettings?.()} />
         )}
 
         {state === "idle" && providerReady !== false && (
@@ -1007,7 +1004,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
             file={file}
             getActiveModelLabel={getActiveModelLabel}
             reset={reset}
-            handleTranscribe={handleTranscribe}
+            handleTranscribe={() => void handleTranscribe()}
             transcribeDisabled={batch.isProcessing || !uploadAllowedByPolicy}
 
             onOpenSettings={onOpenSettings}
@@ -1086,9 +1083,14 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
             error={error}
             reset={reset}
             onRetry={handleRetry}
+            onTextOnly={
+              file && uploadAllowedByPolicy && !diarizationEnabled
+                ? () => void handleTranscribe(false)
+                : undefined
+            }
             onOpenSettings={
               onOpenSettings && !uploadAllowedByPolicy && uploadChoiceRefusal
-                ? () => onOpenSettings("uploadTranscription")
+                ? onOpenSettings
                 : undefined
             }
           />
@@ -1262,7 +1264,7 @@ interface IdleViewProps {
   getActiveModelLabel: () => string;
   handleDroppedFiles: (files: File[]) => void;
   handleBrowse: () => void;
-  onOpenSettings?: (section: string) => void;
+  onOpenSettings?: () => void;
   disabled: boolean;
   describedBy?: string;
 }
@@ -1310,7 +1312,7 @@ interface SelectedViewProps {
   reset: () => void;
   handleTranscribe: () => void;
   transcribeDisabled: boolean;
-  onOpenSettings?: (section: string) => void;
+  onOpenSettings?: () => void;
 }
 
 function SelectedView({
@@ -1610,10 +1612,11 @@ interface ErrorViewProps {
   error: string;
   reset: () => void;
   onRetry: () => void;
+  onTextOnly?: () => void;
   onOpenSettings?: () => void;
 }
 
-function ErrorView({ t, error, reset, onRetry, onOpenSettings }: ErrorViewProps) {
+function ErrorView({ t, error, reset, onRetry, onTextOnly, onOpenSettings }: ErrorViewProps) {
   return (
     <div className="flex flex-col gap-4" style={{ animation: "float-up 0.3s ease-out" }}>
       <div className="flex items-start gap-3 rounded-2xl border border-destructive/20 bg-destructive/5 p-4 dark:bg-destructive/10">
@@ -1628,7 +1631,7 @@ function ErrorView({ t, error, reset, onRetry, onOpenSettings }: ErrorViewProps)
         </button>
       </div>
 
-      <div className="flex items-center justify-center gap-2">
+      <div className="flex flex-wrap items-center justify-center gap-2">
         {onOpenSettings ? (
           <Button onClick={onOpenSettings} className={PRIMARY_ACTION_CLASS}>
             {t("notes.upload.noProviderAction")}
@@ -1636,6 +1639,11 @@ function ErrorView({ t, error, reset, onRetry, onOpenSettings }: ErrorViewProps)
         ) : (
           <Button onClick={onRetry} className={PRIMARY_ACTION_CLASS}>
             {t("notes.upload.retry")}
+          </Button>
+        )}
+        {onTextOnly && (
+          <Button variant="outline" onClick={onTextOnly} className={SECONDARY_ACTION_CLASS}>
+            {t("nimi.transcribeWithoutTimestamps")}
           </Button>
         )}
         <Button variant="ghost" onClick={reset} className={SECONDARY_ACTION_CLASS}>

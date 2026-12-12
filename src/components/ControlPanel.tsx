@@ -15,6 +15,7 @@ import { usePermissions } from "../hooks/usePermissions";
 import { useSignOut } from "../hooks/useSignOut";
 import { useHotkey } from "../hooks/useHotkey";
 import { useToast } from "./ui/useToast";
+import { getNimiShell } from "@nimiplatform/app-shell";
 import { NIMI_USER_CANCEL } from "../services/nimiRequest";
 import { useUpdater } from "../hooks/useUpdater";
 import { useSettings } from "../hooks/useSettings";
@@ -1177,10 +1178,9 @@ export default function ControlPanel({
                       if (folderId) setActiveFolderId(folderId);
                       setActiveView("personal-notes");
                     }}
-                    onOpenSettings={(section) => {
-                      setSettingsSection(section);
-                      setShowSettings(true);
-                    }}
+                    onOpenSettings={() =>
+                      getNimiShell()?.openCenter({ section: "models", slotId: NIMI_SLOTS.transcribe })
+                    }
                   />
                 </Suspense>
               )}

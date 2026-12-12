@@ -42,18 +42,18 @@ test("the model button announces the model it names, not just the action", async
   assert.ok(ariaLabel.includes("Open Transcription Settings"));
 });
 
-test("the model button opens the upload-scoped transcription settings", async (t) => {
+test("the model button opens transcription settings without navigating to an old tab", async (t) => {
   const { UploadModelSettingsButton } = await loadFeedback(t);
 
-  const openedSections = [];
+  const clicks = [];
   const element = UploadModelSettingsButton({
     label: "Using Whisper · base",
     actionLabel: "Open Transcription Settings",
-    onOpenSettings: (section) => openedSections.push(section),
+    onOpenSettings: (...args) => clicks.push(args),
   });
   element.props.onClick();
 
-  assert.deepEqual(openedSections, ["uploadTranscription"]);
+  assert.deepEqual(clicks, [[]]);
   assert.equal(element.props.type, "button");
 });
 

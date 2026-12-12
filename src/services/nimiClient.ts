@@ -7,6 +7,7 @@ import {
   type NimiShellElement,
 } from "@nimiplatform/app-shell/runtime";
 import { createNimiRequestRunner } from "./nimiRequest";
+import { isControlPanelWindow } from "../utils/windowContext";
 import { usePolicyStore } from "../stores/policyStore";
 import NIMI_SLOTS from "../constants/nimiSlots.json";
 import i18n from "../i18n";
@@ -26,7 +27,7 @@ export function onNimiSlotChange(slotId: string, refresh: () => void): () => voi
 }
 
 export function initNimiDesktopShell(): NimiShellElement | null {
-  if (typeof document === "undefined") return null;
+  if (!isControlPanelWindow() || typeof document === "undefined") return null;
   if (
     !document.getElementById("nimi-shell-bootstrap") &&
     typeof __NIMI_APP_SHELL_BOOTSTRAP__ !== "undefined"

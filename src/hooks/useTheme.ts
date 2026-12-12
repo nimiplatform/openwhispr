@@ -5,41 +5,18 @@ export function useTheme() {
   const { theme, setTheme } = useSettings();
 
   useEffect(() => {
-    const htmlElement = document.documentElement;
+    const system = theme === "auto" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    const apply = () => {
+      const dark = system ? system.matches : theme === "dark";
+      const root = document.documentElement;
+      root.dataset.nimiScheme = dark ? "dark" : "light";
+      root.classList.toggle("dark", dark);
+      document.body.classList.toggle("dark", dark);
+    };
 
-    // Determine effective theme
-    const effectiveTheme: "light" | "dark" =
-      theme === "auto"
-        ? window.matchMedia("(prefers-color-scheme: dark)").matches
-          ? "dark"
-          : "light"
-        : theme;
-
-    // Apply dark class
-    if (effectiveTheme === "dark") {
-      htmlElement.classList.add("dark");
-      document.body.classList.add("dark");
-    } else {
-      htmlElement.classList.remove("dark");
-      document.body.classList.remove("dark");
-    }
-
-    // Listen for system preference changes (only when auto)
-    if (theme === "auto") {
-      const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-      const handler = (e: MediaQueryListEvent) => {
-        if (e.matches) {
-          htmlElement.classList.add("dark");
-          document.body.classList.add("dark");
-        } else {
-          htmlElement.classList.remove("dark");
-          document.body.classList.remove("dark");
-        }
-      };
-
-      mediaQuery.addEventListener("change", handler);
-      return () => mediaQuery.removeEventListener("change", handler);
-    }
+    apply();
+    system?.addEventListener("change", apply);
+    return () => system?.removeEventListener("change", apply);
   }, [theme]);
 
   return { theme, setTheme };

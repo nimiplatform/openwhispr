@@ -7146,6 +7146,7 @@
   },
   "nimi": {
     "transcriptionSpeakerOptionsUnsupported": "この文字起こし要求は拒否されました。このタスクは話者区間を要求しています。Nimi の設定、音声形式、言語、語彙とその他の要求オプションを確認してください。保存済みの録音はノートの元のファイルから開けます。理由：{{reason}}",
+    "transcribeWithoutTimestamps": "タイムスタンプなしで再文字起こし",
     "transcriptionTimingUnsupported": "この文字起こし要求は拒否されました。このタスクは時刻情報を要求しています。Nimi の設定、音声形式、言語、語彙とその他の要求オプションを確認してから保存済みの録音を再試行してください。理由：{{reason}}",
     "meetingModelRequirements": "会議には実際の単語ごとの時刻情報が必要です。話者を区別するには話者分離にも対応した音声モデルを Nimi で選んでください。利用可能なモデルがこれらのオプションに対応するとは限りません。",
     "sessionConnectionTitle": "Nimi に接続できません",
