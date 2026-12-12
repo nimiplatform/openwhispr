@@ -1,7 +1,7 @@
 import {
   readNimiAIConfig,
   invokeNimiBusiness,
-  NIMI_AI_CONFIG_CHANGED_EVENT,
+  onNimiSlotChange,
 } from "../../services/nimiClient";
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
 import { useState, useRef, useEffect, useId } from "react";
@@ -302,17 +302,14 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   }, []);
 
   useEffect(() => {
-    let canceled = false;
-    let request = 0;
     let controller: AbortController | undefined;
     const refresh = async () => {
-      const currentRequest = ++request;
       controller?.abort();
       controller = new AbortController();
       const signal = controller.signal;
       try {
-        const snapshot = await readNimiAIConfig(signal, NIMI_SLOTS.transcribe);
-        if (!canceled && currentRequest === request) {
+        const snapshot = await readNimiAIConfig(NIMI_SLOTS.transcribe, signal);
+        if (!signal.aborted) {
           setProviderError(null);
           setProviderReady(
             snapshot.effectiveSelections.some(
@@ -322,7 +319,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
           );
         }
       } catch (error) {
-        if (!canceled && !signal.aborted && currentRequest === request) {
+        if (!signal.aborted) {
           setProviderReady(null);
           setProviderError(error instanceof Error ? error.message : String(error));
         }
@@ -330,12 +327,11 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     };
     void refresh();
     window.addEventListener("focus", refresh);
-    window.addEventListener(NIMI_AI_CONFIG_CHANGED_EVENT, refresh);
+    const unsubscribe = onNimiSlotChange(NIMI_SLOTS.transcribe, refresh);
     return () => {
-      canceled = true;
       controller?.abort();
       window.removeEventListener("focus", refresh);
-      window.removeEventListener(NIMI_AI_CONFIG_CHANGED_EVENT, refresh);
+      unsubscribe();
     };
   }, [providerRetry]);
 

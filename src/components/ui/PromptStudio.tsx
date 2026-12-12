@@ -10,7 +10,7 @@ import { AlertDialog } from "./dialog";
 import { useDialogs } from "../../hooks/useDialogs";
 import { useAgentName } from "../../utils/agentName";
 import { testNimiPrompt } from "../../services/nimiPromptTest";
-import { getNimiClient, NIMI_AI_CONFIG_CHANGED_EVENT } from "../../services/nimiClient";
+import { onNimiSlotChange, readNimiAIConfig } from "../../services/nimiClient";
 import NIMI_SLOTS from "../../constants/nimiSlots.json";
 import type { NimiAIConfigEffectiveSelection } from "@nimiplatform/sdk/ai";
 import logger from "../../utils/logger";
@@ -62,27 +62,29 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
   }, [tabActive]);
   useEffect(() => {
     if (activeTab !== "test" || !tabActive) return;
-    let active = true;
-    let sequence = 0;
+    let controller: AbortController | undefined;
     const refresh = async () => {
-      const current = ++sequence;
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
       try {
-        const snapshot = await getNimiClient().aiConfig.get({ slotId: NIMI_SLOTS.text });
-        if (active && current === sequence)
+        const snapshot = await readNimiAIConfig(NIMI_SLOTS.text, signal);
+        if (!signal.aborted) {
           setSelection(
             snapshot.effectiveSelections.find(
               (value) => value.capabilityContract === "text.generate"
             ) ?? null
           );
+        }
       } catch {
-        if (active && current === sequence) setSelection(null);
+        if (!signal.aborted) setSelection(null);
       }
     };
     void refresh();
-    window.addEventListener(NIMI_AI_CONFIG_CHANGED_EVENT, refresh);
+    const unsubscribe = onNimiSlotChange(NIMI_SLOTS.text, refresh);
     return () => {
-      active = false;
-      window.removeEventListener(NIMI_AI_CONFIG_CHANGED_EVENT, refresh);
+      controller?.abort();
+      unsubscribe();
     };
   }, [activeTab, tabActive]);
 

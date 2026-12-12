@@ -6,7 +6,7 @@ const path = require("node:path");
 const ipcHandlersSource = fs.readFileSync(
   path.join(__dirname, "../../src/helpers/ipcHandlers.js"),
   "utf8"
-);
+).replaceAll("\r\n", "\n");
 
 function handlerBody(channel, nextChannel) {
   const match = ipcHandlersSource.match(

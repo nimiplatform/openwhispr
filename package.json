@@ -99,6 +99,7 @@
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^6.1.2",
+    "app-builder-lib": "26.15.3",
     "autoprefixer": "^10.5.0",
     "builder-util-runtime": "9.7.0",
     "concurrently": "^10.0.3",

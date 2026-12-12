@@ -90,21 +90,6 @@ export interface OnboardingSession {
   resume: OnboardingResumeState;
 }
 
-export interface OnboardingRouteContext {
-  authPath: OnboardingAuthPath;
-  setupMode: OnboardingSetupMode;
-  agentAllowed: boolean;
-  /**
-   * Org-required local models are missing on disk. Inserts the blocking
-   * "required-models" step right after auth — account path only, since guests
-   * never fetch a policy. Callers latch this once the step is entered so a
-   * mid-download policy refresh can't yank the step from under the user.
-   */
-  requiredModelsPending?: boolean;
-  /** A confirmed Enterprise workspace is already provisioned outside onboarding. */
-  skipSetupChoice?: boolean;
-}
-
 // Dictation first, then Notes (the meeting recorder and its calendar
 // connections), then the assistant: the assistant demo suggests meeting times
 // from whatever calendar the Notes step connected.
@@ -117,11 +102,6 @@ const ACCOUNT_ROUTE: OnboardingStepId[] = [
   "dictation-demo",
   "notes",
 ];
-
-const SETUP_ROUTES: Record<Exclude<OnboardingSetupMode, null | "cloud">, OnboardingStepId[]> = {
-  byok: ["byok-dictation", "byok-assistant"],
-  local: ["local-setup"],
-};
 
 // Canonical flow order, independent of any one route. reconcileStepWithRoute uses
 // it to clamp backwards instead of jumping to the end of the route.
@@ -236,10 +216,9 @@ export function resetOnboardingProgress(storage: OnboardingStorage): void {
   storage.setItem(LEGACY_ONBOARDING_STEP_KEY, "0");
 }
 
-export function getOnboardingRoute(context: OnboardingRouteContext): OnboardingStepId[] {
+export function getOnboardingRoute({ agentAllowed }: { agentAllowed: boolean }): OnboardingStepId[] {
   const route = [...ACCOUNT_ROUTE];
-  if (context.agentAllowed) route.push("assistant-hotkey", "assistant-demo");
-  route.push("setup-choice");
+  if (agentAllowed) route.push("assistant-hotkey", "assistant-demo");
   return route;
 }
 
@@ -277,16 +256,9 @@ export function getNotesFooterAction({
   return hasConnectedCalendar ? "continue" : "skip";
 }
 
-/**
- * The step whose Continue commits the setup decision: it leads into setup-choice,
- * or ends the route once a confirmed Enterprise workspace has removed that step.
- * Advancing from it before the workspace resolves could show setup-choice to a
- * managed user, so the flow holds Continue there until resolution lands.
- */
+/** Workspace resolution must finish before the last guided step can complete. */
 export function isSetupDecisionStep(stepId: OnboardingStepId, route: OnboardingStepId[]): boolean {
-  const setupChoiceIndex = route.indexOf("setup-choice");
-  const decisionStep = setupChoiceIndex === -1 ? route.at(-1) : route[setupChoiceIndex - 1];
-  return stepId === decisionStep;
+  return stepId === route.at(-1);
 }
 
 export function isOnboardingStepId(value: unknown): value is OnboardingStepId {
@@ -489,16 +461,7 @@ export function migrateLegacyOnboardingStep(value: string | null): OnboardingSte
   return LEGACY_STEP_MAP[Math.min(index, LEGACY_STEP_MAP.length - 1)] ?? "auth";
 }
 
-/**
- * Map a step onto the caller's route, for when a saved session names a step the
- * current route no longer has (the assistant gets disallowed, setupMode changes, or a
- * dev jump asks for an off-route step).
- *
- * Clamps to the route step nearest in the canonical order, ties going to the
- * earlier one so nothing gets skipped — falling back to the route's last step
- * would teleport past intermediate steps (with agentAllowed false, asking for an
- * assistant step must land on its neighbour, not on setup-choice).
- */
+/** Resume at the nearest available step, preferring the earlier one on ties. */
 export function reconcileStepWithRoute(
   stepId: OnboardingStepId,
   route: OnboardingStepId[]
@@ -528,20 +491,7 @@ export interface OnboardingProgressState {
   total: number;
 }
 
-/**
- * Progress across the live route: one dot per step the user will actually see a
- * counter on, filled up to the current one.
- *
- * The total comes from the route rather than a constant because the route itself
- * is conditional — the assistant pair drops out when the assistant is disallowed, and
- * the setup steps only exist once a non-cloud setup mode is picked. Choosing BYOK on
- * setup-choice appends two steps and Local appends one, so the row grows by that
- * many dots at that moment, which is the flow honestly getting longer.
- *
- * Returns null when there is nothing worth drawing: a compact step, an off-route
- * step, or a route with fewer than two counted steps, where a one-dot row would
- * read as decoration.
- */
+/** The footer counts only the steps with a visible progress indicator. */
 export function getOnboardingProgress(
   stepId: OnboardingStepId,
   route: OnboardingStepId[]

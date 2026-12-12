@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const React = require("react");
 const { createRendererServer, installHappyDom } = require("../lib/rendererTestHarness");
+const { usd } = require("../lib/currencyFixture");
 
 const P = "settingsPage.billing.personal";
 const PERIOD_END = "2026-12-20T00:00:00.000Z";
@@ -349,8 +350,8 @@ test("scheduled Business cancellation renders the final invoice, balance and Kee
   await render(personalPlanState(input));
   assert.ok(container.textContent.includes(`${P}.details.ends`));
   assert.ok(container.textContent.includes(`${P}.details.finalInvoice`));
-  assert.ok(container.textContent.includes("Dec 23, 2026 · $18.75"));
-  assert.match(container.textContent, /\$0\.00/);
+  assert.ok(container.textContent.includes(`Dec 23, 2026 · ${usd(18.75)}`));
+  assert.ok(container.textContent.includes(usd(0)));
   assert.match(container.textContent, /payer@example\.test/);
   const keep = findButton(container, P + '.actions.keepPlan{"plan":"Business"}');
   assert.ok(keep);

@@ -26,7 +26,7 @@ async function load(t) {
       "@nimiplatform/app-shell/runtime":
         "export const createNimiLocalAppStandardShellSurface=()=>({}); export const ensureNimiShellMounted=()=>null; export const getNimiShell=()=>null; export const invokeShell=async(command,input)=>{globalThis.__readyCalls.push(command);return {allowed:true};};",
       "@nimiplatform/sdk":
-        "export const createNimiClient=()=>({auth:{status:()=>{globalThis.__readyCalls.push('status');return globalThis.__readyStatus();}},aiConfig:{get:async()=>{globalThis.__readyCalls.push('config');return {effectiveSelections:[]};}}});",
+        "export const createNimiClient=()=>({auth:{status:()=>{globalThis.__readyCalls.push('status');return globalThis.__readyStatus();}},aiConfig:{get:async({slotId})=>{globalThis.__readyCalls.push('config:'+slotId);return {effectiveSelections:[]};}}});",
     },
   });
   return vite.ssrLoadModule("/services/nimiClient.ts");
@@ -122,17 +122,36 @@ test("upload configuration distinguishes connection failure from an actual uncon
   globalThis.__readyStatus = async () => {
     throw Object.assign(new Error("unavailable"), { reasonCode: "runtime-service-unavailable" });
   };
-  await assert.rejects(client.readNimiAIConfig(), { code: "NIMI_SESSION_UNAVAILABLE" });
-  assert.equal(globalThis.__readyCalls.includes("config"), false);
+  await assert.rejects(client.readNimiAIConfig("transcribe"), { code: "NIMI_SESSION_UNAVAILABLE" });
+  assert.equal(globalThis.__readyCalls.includes("config:transcribe"), false);
   globalThis.__readyStatus = async () => ({ sessionBound: true });
-  assert.deepEqual(await client.readNimiAIConfig(), { effectiveSelections: [] });
-  assert.deepEqual(globalThis.__readyCalls.slice(-2), ["status", "config"]);
+  assert.deepEqual(await client.readNimiAIConfig("transcribe"), { effectiveSelections: [] });
+  assert.deepEqual(globalThis.__readyCalls.slice(-2), ["status", "config:transcribe"]);
   const controller = new AbortController();
   globalThis.__readyStatus = async () => {
     controller.abort();
     return { sessionBound: true };
   };
-  const count = globalThis.__readyCalls.filter((v) => v === "config").length;
-  await assert.rejects(client.readNimiAIConfig(controller.signal), { name: "AbortError" });
-  assert.equal(globalThis.__readyCalls.filter((v) => v === "config").length, count);
+  const count = globalThis.__readyCalls.filter((v) => v === "config:transcribe").length;
+  await assert.rejects(client.readNimiAIConfig("transcribe", controller.signal), { name: "AbortError" });
+  assert.equal(globalThis.__readyCalls.filter((v) => v === "config:transcribe").length, count);
+});
+
+test("file transcription and prompt editing follow only their own model selection", async (t) => {
+  const client = await load(t);
+  const events = new EventTarget();
+  const updates = [];
+  window.addEventListener = events.addEventListener.bind(events);
+  window.removeEventListener = events.removeEventListener.bind(events);
+  const stop = client.onNimiSlotChange(client.NIMI_AI_SLOTS.transcribe, () => updates.push("file"));
+  const stopText = client.onNimiSlotChange(client.NIMI_AI_SLOTS.text, () => updates.push("prompt"));
+  const choose = (slotId) => events.dispatchEvent(new CustomEvent("nimi:slot-change", { detail: { slotId } }));
+  choose("speaker");
+  choose("transcribe");
+  choose("main");
+  stop();
+  choose("transcribe");
+  stopText();
+  choose("main");
+  assert.deepEqual(updates, ["file", "prompt"]);
 });

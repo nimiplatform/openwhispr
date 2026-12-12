@@ -105,22 +105,26 @@ test("a cloud search keeps an untitled note and strips the fence from the rest",
 });
 
 test("an unbound Private container uses the local library with its container scope", async (t) => {
-  const { NotesService } = await import("../../src/services/NotesService.ts");
-  const cloud = t.mock.method(NotesService, "search", async () => ({ notes: [] }));
+  const { createRendererServer } = require("../lib/rendererTestHarness");
   const queries = [];
-  global.window.__NIMI_ELECTRON_TEST__ = {
-    invoke: async (command, payload) => {
-      if (command === "openwhispr.notes.search") {
-        queries.push([payload.query, payload.limit, payload.spaceId, payload.folderId]);
-        return { notes: [NOTE], mode: "hybrid" };
-      }
-      return { ok: true };
+  const cloud = t.mock.fn(async () => ({ notes: [] }));
+  globalThis.noteSearch = { queries, cloud };
+  t.after(() => { delete globalThis.noteSearch; });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-private-search-",
+    noExternal: ["@nimiplatform/app-shell"],
+    mockModules: {
+      "/NotesService": "export const NotesService = { search: globalThis.noteSearch.cloud };",
+      "@nimiplatform/app-shell/runtime": `
+        export async function invokeShell(command, { query, limit, spaceId, folderId }) {
+          if (command !== "openwhispr.notes.search") throw new Error(command);
+          globalThis.noteSearch.queries.push([query, limit, spaceId, folderId]);
+          return { notes: [{ id: 3, space_id: 1, title: "Pricing" }], mode: "hybrid" };
+        }
+      `,
     },
-  };
-  t.after(() => {
-    if (global.window) delete global.window.__NIMI_ELECTRON_TEST__;
   });
-  const { createSearchNotesTool } = await import("../../src/services/tools/searchNotesTool.ts");
+  const { createSearchNotesTool } = await vite.ssrLoadModule("/services/tools/searchNotesTool.ts");
   const result = await createSearchNotesTool({
     useCloudSearch: true,
     fixedScope: { spaceId: 1, folderId: null },

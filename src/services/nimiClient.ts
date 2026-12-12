@@ -17,10 +17,12 @@ export const NIMI_AI_SLOTS = NIMI_SLOTS;
 let client: NimiLocalAppClient | null = null;
 let desktopShellInitialized = false;
 
-export const NIMI_AI_CONFIG_CHANGED_EVENT = "openwhispr:nimi-ai-config-changed";
-
-export function notifyNimiAIConfigChanged(): void {
-  window.dispatchEvent(new Event(NIMI_AI_CONFIG_CHANGED_EVENT));
+export function onNimiSlotChange(slotId: string, refresh: () => void): () => void {
+  const changed = (event: Event) => {
+    if ((event as CustomEvent<{ slotId: string }>).detail.slotId === slotId) refresh();
+  };
+  window.addEventListener("nimi:slot-change", changed);
+  return () => window.removeEventListener("nimi:slot-change", changed);
 }
 
 export function initNimiDesktopShell(): NimiShellElement | null {
@@ -38,16 +40,7 @@ export function initNimiDesktopShell(): NimiShellElement | null {
   const shell = ensureNimiShellMounted(document);
   if (!desktopShellInitialized && typeof window !== "undefined") {
     desktopShellInitialized = true;
-    const onSlotChange = () => notifyNimiAIConfigChanged();
-    document.addEventListener("nimi:slot-change", onSlotChange);
-    window.addEventListener(
-      "pagehide",
-      () => {
-        document.removeEventListener("nimi:slot-change", onSlotChange);
-        getNimiShell()?.session?.dispose();
-      },
-      { once: true }
-    );
+    window.addEventListener("pagehide", () => getNimiShell()?.session?.dispose(), { once: true });
   }
   return shell;
 }
@@ -134,7 +127,7 @@ export async function prepareNimiAIWork(signal?: AbortSignal): Promise<void> {
 }
 
 /** Configuration reads recover the technical connection without admitting AI work. */
-export async function readNimiAIConfig(signal?: AbortSignal, slotId?: string) {
+export async function readNimiAIConfig(slotId: string, signal?: AbortSignal) {
   const initial = usePolicyStore.getState();
   const accountId = initial.accountId;
   const authGeneration = initial.authGeneration;
@@ -148,7 +141,7 @@ export async function readNimiAIConfig(signal?: AbortSignal, slotId?: string) {
   };
   await ensureNimiSessionReady(signal);
   check();
-  const snapshot = await getNimiClient().aiConfig.get(slotId ? { slotId } : undefined);
+  const snapshot = await getNimiClient().aiConfig.get({ slotId });
   check();
   return snapshot;
 }

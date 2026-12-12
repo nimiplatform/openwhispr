@@ -291,31 +291,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     screenRecordingGranted,
   ]);
 
-  // Latched for the session once the step is entered (or resumed at), so a
-  // mid-download policy refresh or the disk check settling can't rebuild the
-  // route out from under the user. Seeded from the persisted session because
-  // relaunching mid-download must resume on the step, not bounce off it while
-  // the disk check is still pending.
-  const requiredModelsLatchRef = useRef(false);
-  const requiredModelsPending = false;
-
-  const route = useMemo(
-    () =>
-      getOnboardingRoute({
-        authPath: session.authPath,
-        setupMode: session.setupMode,
-        agentAllowed,
-        requiredModelsPending,
-        skipSetupChoice: skipSetupChoiceForEnterprise,
-      }),
-    [
-      agentAllowed,
-      requiredModelsPending,
-      session.authPath,
-      session.setupMode,
-      skipSetupChoiceForEnterprise,
-    ]
-  );
+  const route = useMemo(() => getOnboardingRoute({ agentAllowed }), [agentAllowed]);
   const currentStepId = reconcileStepWithRoute(session.currentStepId, route);
   const compact = COMPACT_STEPS.has(currentStepId);
   const windowMode = getOnboardingWindowMode(currentStepId);
@@ -417,10 +393,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     if (currentStepId !== "permissions" && session.permissionGuide) setPermissionGuide(null);
   }, [currentStepId, session.permissionGuide, setPermissionGuide]);
 
-  useEffect(() => {
-    if (currentStepId === "required-models") requiredModelsLatchRef.current = true;
-  }, [currentStepId]);
-
   // New users default to hold-to-talk, but only where no mode was ever chosen
   // (the store's "tap" is a fallback) and once main has confirmed this desktop
   // supports it — the hook's placeholder says yes on every platform.
@@ -431,21 +403,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     }
   }, [currentStepId, hotkeyModeLoaded, setActivationMode, supportsPushToTalk]);
 
-  // The auth step lands on "permissions" before the policy and disk checks
-  // settle (AppRouter's policy gate remounts this component mid-transition),
-  // so a persisted session can sit one step past the gate when the pending
-  // flag arrives. Pull the user back — only from permissions, the immediate
-  // post-auth screen, and only before the step was entered this session.
-  useEffect(() => {
-    if (
-      requiredModelsPending &&
-      currentStepId === "permissions" &&
-      !requiredModelsLatchRef.current &&
-      route.includes("required-models")
-    ) {
-      goTo("required-models");
-    }
-  }, [currentStepId, goTo, requiredModelsPending, route]);
 
   useEffect(() => {
     if (session.currentStepId !== currentStepId) {
@@ -603,17 +560,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     }
   }, [isFinishing, onComplete, showFatalError, syncUseCases, clearSession, isSignedIn]);
 
-  // Sessions saved on the old setup-choice step reconcile back to the last
-  // guided step once an Enterprise workspace is confirmed. Finish them without
-  // writing provider or model settings, just as if that had been their final
-  // step originally.
-  useEffect(() => {
-    if (!skipSetupChoiceForEnterprise || session.currentStepId !== "setup-choice" || isFinishing) {
-      return;
-    }
-    void finalizeOnboarding();
-  }, [finalizeOnboarding, isFinishing, session.currentStepId, skipSetupChoiceForEnterprise]);
-
   const continueFromCurrentStep = useCallback(async () => {
     // An error from an earlier failed attempt must not outlive the retry.
     showFatalError(null);
@@ -656,11 +602,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       return;
     }
 
-    if (skipSetupChoiceForEnterprise) {
-      await finalizeOnboarding();
-      return;
-    }
-    if (session.setupMode) await finalizeOnboarding();
+    await finalizeOnboarding();
   }, [
     assistantHotkey,
     currentStepId,
@@ -671,7 +613,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     platform,
     registerHotkey,
     route,
-    session.setupMode,
     setAccessibilitySkipped,
     setDictationHotkeyConfirmed,
     settings,
@@ -680,7 +621,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     t,
     withExtraDictationHotkeys,
     setupDecisionPending,
-    skipSetupChoiceForEnterprise,
   ]);
 
   const canContinue = (() => {
@@ -972,19 +912,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
             </div>
           </div>
         );
-
-      case "setup-choice":
-        return (
-          <div className="h-full w-full space-y-6 p-6">
-            <OnboardingStepHeader
-              title={t("nimi.modelsTitle")}
-              description={t("nimi.modelsDescription")}
-            />
-            <Button disabled={isFinishing} onClick={() => void finalizeOnboarding()}>
-              {t("common.continue")}
-            </Button>
-          </div>
-        );
     }
   };
 
@@ -993,17 +920,8 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const demoStep = currentStepId === "dictation-demo" || currentStepId === "assistant-demo";
   const notesStep = currentStepId === "notes";
   const inlineGatedStep = hotkeyStep || demoStep;
-  const choiceStep = currentStepId === "setup-choice";
-  const inlineProviderStep =
-    currentStepId === "byok-dictation" ||
-    currentStepId === "byok-assistant" ||
-    currentStepId === "local-setup";
-  // Choice/provider pages own their forward action. Hotkey/demo pages withhold
-  // Continue until complete; Notes does the same until a calendar is connected.
   const showsContinue =
     hasShellNavigation &&
-    !choiceStep &&
-    !inlineProviderStep &&
     (!inlineGatedStep || canContinue || setupDecisionPending) &&
     (!notesStep || notesFooterAction !== "skip");
   // Practice remains skippable if it cannot complete. Calendar connections are
@@ -1018,17 +936,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       <OnboardingShell
         compact={compact}
         stepKey={currentStepId}
-        // History is the only Back gate. This preserves the branch's provider
-        // escape path and also lets users return from setup choice/languages.
-        // The required-models step is the exception: it is an org-mandated
-        // blocker, so backing out of it (to auth) is suppressed.
-        onBack={
-          hasShellNavigation && session.history.length > 0 && currentStepId !== "required-models"
-            ? goBack
-            : undefined
-        }
-        // Back while Proceed finishes would leave a step that has already been
-        // committed (local setup's downloads cancel as it unmounts).
+        onBack={hasShellNavigation && session.history.length > 0 ? goBack : undefined}
         backDisabled={isFinishing}
         onContinue={showsContinue ? () => void continueFromCurrentStep() : undefined}
         // Demos are optional practice, and calendar connections on Notes are

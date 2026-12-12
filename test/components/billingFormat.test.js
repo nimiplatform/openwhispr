@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { usd } = require("../lib/currencyFixture");
 
 const {
   formatBillingDate,
@@ -33,9 +34,9 @@ test("invoice presentation combines supplied values and keeps zero with or witho
   const date = "2026-12-20T12:00:00Z";
   assert.equal(
     formatBillingInvoice({ date, amount: 0, currency: "usd" }, "en"),
-    "Dec 20, 2026 · $0.00"
+    `Dec 20, 2026 · ${usd(0)}`
   );
-  assert.equal(formatBillingInvoice({ date: null, amount: 0, currency: "usd" }, "en"), "$0.00");
+  assert.equal(formatBillingInvoice({ date: null, amount: 0, currency: "usd" }, "en"), usd(0));
   assert.equal(formatBillingInvoice({ date }, "en"), "Dec 20, 2026");
   assert.equal(formatBillingInvoice({ amount: 1200 }, "en"), "");
 });

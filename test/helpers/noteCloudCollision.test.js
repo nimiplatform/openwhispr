@@ -83,7 +83,7 @@ for (const collision of collisions) {
 // Execute the exact production callback; only the native window broadcast is
 // replaced. Copying its truthiness guard here would hide the original leak.
 function cloudUpsertHandler(db, broadcast, notifyVectorChanges) {
-  const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8");
+  const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8").replaceAll("\r\n", "\n");
   const registration = source.match(
     /ipcMain\.handle\(\s*"db-upsert-note-from-cloud",\s*(\([\s\S]*?\n {6}\})\n {4}\);/
   );

@@ -7,7 +7,6 @@ const { Arch } = require("app-builder-lib");
 const { VmManager } = require("app-builder-lib/out/vm/vm");
 
 const config = require("../../electron-builder.json");
-const afterPack = require("../../scripts/afterPack").default;
 const afterSign = require("../../scripts/afterSign").default;
 const { buildPeImage } = require("../helpers/harness/peFixture");
 
@@ -100,7 +99,16 @@ test("afterPack signs native modules in the packaged Windows app", async (t) => 
     { appOutDir }
   );
 
+  context.packager.appInfo = { productFilename: "OpenWhispr" };
+  // This fixture exercises the signing hook without launching a packaged Electron app.
+  const launch = t.mock.method(require("node:child_process"), "execFileSync", () => {});
+  const afterPack = require("../../scripts/afterPack").default;
   await afterPack(context);
+  assert.equal(launch.mock.callCount(), 1);
+  const [executable, args, options] = launch.mock.calls[0].arguments;
+  assert.equal(executable, path.join(appOutDir, "OpenWhispr.exe"));
+  assert.equal(args.at(-1), path.join(appOutDir, "resources", "app.asar", "node_modules", "better-sqlite3"));
+  assert.equal(options.env.ELECTRON_RUN_AS_NODE, "1");
 
   assert.deepEqual(signed, [path.join("resources", "app.asar.unpacked", "better_sqlite3.node")]);
   assert.match(commands[0], /\$extensions = '\.dll', '\.node';/);
@@ -168,11 +176,11 @@ test("skips unsigned Windows builds and other platforms", async () => {
 test("packaging does not distribute or download NirCmd", () => {
   const pkg = require("../../package.json");
   assert.doesNotMatch(JSON.stringify(config), /nircmd/i);
-  assert.doesNotMatch(pkg.scripts["prebuild:win"], /nircmd/i);
+  assert.doesNotMatch(JSON.stringify(pkg.scripts), /nircmd/i);
 });
 
 test(
-  "Windows SignTool verifies the vendor addon and rejects unsigned or modified files",
+  "Windows SignTool verifies a bundled Microsoft binary and rejects unsigned or modified files",
   {
     skip: process.platform !== "win32",
   },
@@ -180,12 +188,9 @@ test(
     const { inspectWindowsSignatures } = require("../../scripts/lib/windows-signatures");
     const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-signatures-"));
     t.after(() => fs.rmSync(appOutDir, { recursive: true, force: true }));
-    const addon = path.join(
-      __dirname,
-      "../../node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime_binding.node"
-    );
-    const signedFile = path.join(appOutDir, "ONNX provider's addon.node");
-    fs.copyFileSync(addon, signedFile);
+    const compiler = path.join(path.dirname(require("electron")), "d3dcompiler_47.dll");
+    const signedFile = path.join(appOutDir, "Electron's compiler.dll");
+    fs.copyFileSync(compiler, signedFile);
     fs.writeFileSync(path.join(appOutDir, "unsigned.dll"), buildPeImage());
     const modified = fs.readFileSync(signedFile);
     const coffHeader = modified.readUInt32LE(0x3c) + 4;

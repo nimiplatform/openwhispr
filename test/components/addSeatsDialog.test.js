@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const React = require("react");
 const { createRendererServer } = require("../lib/rendererTestHarness");
+const { usd } = require("../lib/currencyFixture");
 
 const DOM_GLOBALS = [
   "document",
@@ -192,7 +193,7 @@ test("the real dialog opens on the quantity, displays the dated totals and retur
   assert.equal(amount("Total seats"), "Total seats1010");
   assert.deepEqual(
     [...dialog().querySelectorAll("dd")].map((element) => element.textContent),
-    ["$12.00 / seat / month", "$0.00", "$100.00"]
+    [`${usd(12)} / seat / month`, usd(0), usd(100)]
   );
   await setRange(20);
   assert.equal(byName("Increase seats").disabled, true);

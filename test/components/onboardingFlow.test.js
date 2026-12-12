@@ -48,7 +48,6 @@ test("account flow includes the complete guided setup", async () => {
       "notes",
       "assistant-hotkey",
       "assistant-demo",
-      "setup-choice",
     ]
   );
 });
@@ -129,10 +128,10 @@ test("policy removes assistant states", async () => {
   const route = getOnboardingRoute({ authPath: "account", setupMode: null, agentAllowed: false });
   assert.equal(route.includes("assistant-hotkey"), false);
   assert.equal(route.includes("assistant-demo"), false);
-  assert.equal(route.at(-1), "setup-choice");
+  assert.equal(route.at(-1), "notes");
 });
 
-test("the setup decision step is whichever step precedes setup choice", async () => {
+test("only the final guided step waits for workspace resolution", async () => {
   const { getOnboardingRoute, isSetupDecisionStep } = await load();
   const withChoice = getOnboardingRoute({
     authPath: "account",
@@ -150,7 +149,7 @@ test("the setup decision step is whichever step precedes setup choice", async ()
   });
   assert.equal(isSetupDecisionStep("notes", managed), true);
 
-  // Provider steps finish their own setup mode; workspace resolution is moot there.
+  // A previous provider selection does not add steps to the supported route.
   const byok = getOnboardingRoute({ authPath: "account", setupMode: "byok", agentAllowed: true });
   assert.equal(isSetupDecisionStep("byok-assistant", byok), false);
   assert.equal(isSetupDecisionStep("assistant-demo", byok), true);
@@ -360,7 +359,7 @@ test("an off-route assistant step clamps to its neighbour, not the end of the ro
   });
   assert.equal(route.includes("assistant-hotkey"), false);
   assert.equal(reconcileStepWithRoute("assistant-hotkey", route), "notes");
-  assert.equal(reconcileStepWithRoute("assistant-demo", route), "setup-choice");
+  assert.equal(reconcileStepWithRoute("assistant-demo", route), "notes");
   assert.equal(
     reconcileStepWithRoute(
       "assistant-demo",
@@ -371,7 +370,7 @@ test("an off-route assistant step clamps to its neighbour, not the end of the ro
         skipSetupChoice: true,
       })
     ),
-    "setup-choice"
+    "notes"
   );
 
   // With the agent allowed the steps are on the route and pass through untouched.
@@ -388,7 +387,7 @@ test("route helpers recover from ineligible steps", async () => {
   const route = getOnboardingRoute({ authPath: "guest", setupMode: null, agentAllowed: true });
   assert.equal(reconcileStepWithRoute("assistant-demo", route), "assistant-demo");
   assert.equal(getNextOnboardingStep("auth", route), "permissions");
-  assert.equal(getNextOnboardingStep("setup-choice", route), null);
+  assert.equal(getNextOnboardingStep("assistant-demo", route), null);
 });
 
 test("progress counts every step the user is shown, once each", async () => {
@@ -396,7 +395,7 @@ test("progress counts every step the user is shown, once each", async () => {
   const route = getOnboardingRoute({ authPath: "account", setupMode: null, agentAllowed: true });
 
   // The compact steps render in a frame with no footer, so they carry no row and
-  // must not inflate the total — landing on languages is "1 of 8", not "3 of 10".
+  // must not inflate the total — languages starts the count.
   assert.equal(getOnboardingProgress("auth", route), null);
   assert.equal(getOnboardingProgress("permissions", route), null);
 
@@ -405,8 +404,8 @@ test("progress counts every step the user is shown, once each", async () => {
     counted.map((stepId) => getOnboardingProgress(stepId, route).index),
     counted.map((_, index) => index)
   );
-  assert.deepEqual(getOnboardingProgress("languages", route), { index: 0, total: 8 });
-  assert.deepEqual(getOnboardingProgress("setup-choice", route), { index: 7, total: 8 });
+  assert.deepEqual(getOnboardingProgress("languages", route), { index: 0, total: 7 });
+  assert.deepEqual(getOnboardingProgress("assistant-demo", route), { index: 6, total: 7 });
 });
 
 test("an off-route required-models session clamps to a neighbour step", async () => {
@@ -501,14 +500,14 @@ test("Nimi setup keeps one guided route and never inserts retired provider downl
         "notes",
         "assistant-hotkey",
         "assistant-demo",
-        "setup-choice",
       ]);
-      assert.deepEqual(getOnboardingProgress("setup-choice", route), { index: 7, total: 8 });
+      assert.deepEqual(getOnboardingProgress("assistant-demo", route), { index: 6, total: 7 });
+      assert.equal(getOnboardingProgress("setup-choice", route), null);
       assert.equal(getOnboardingProgress("required-models", route), null);
       assert.equal(getOnboardingProgress("byok-assistant", route), null);
     }
   const noAgent = getOnboardingRoute({ authPath: "guest", setupMode: null, agentAllowed: false });
-  assert.deepEqual(getOnboardingProgress("setup-choice", noAgent), { index: 5, total: 6 });
+  assert.deepEqual(getOnboardingProgress("notes", noAgent), { index: 4, total: 5 });
 });
 
 test("the required-models step opens once nothing is left to wait for", async () => {

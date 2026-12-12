@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { usd, eur } = require("./currencyFixture");
 
 function loadModel() {
   return require("../../src/lib/addSeatsState.ts");
@@ -93,9 +94,9 @@ test("the annual monthly equivalent, proration, and whole invoice use their dist
   const { addSeatsState, monthlyEquivalentSeatAmount } = loadModel();
   assert.equal(monthlyEquivalentSeatAmount(15996, "annual"), 1333);
   const state = addSeatsState({ workspace, selectedDelta: 5, preview: annualPreview });
-  assert.equal(state.unitPrice, "$13.33");
-  assert.equal(state.proration, "$53.35");
-  assert.deepEqual(state.invoice, { amount: "$2,399.40", date: "2026-12-20T00:00:00.000Z" });
+  assert.equal(state.unitPrice, usd(13.33));
+  assert.equal(state.proration, usd(53.35));
+  assert.deepEqual(state.invoice, { amount: usd(2399.4), date: "2026-12-20T00:00:00.000Z" });
   const monthly = addSeatsState({
     workspace,
     selectedDelta: 5,
@@ -108,9 +109,9 @@ test("the annual monthly equivalent, proration, and whole invoice use their dist
       next_invoice_date: null,
     },
   });
-  assert.equal(monthly.unitPrice, "€12.00");
-  assert.equal(monthly.proration, "€0.00");
-  assert.deepEqual(monthly.invoice, { amount: "€2,399.40", date: null });
+  assert.equal(monthly.unitPrice, eur(12));
+  assert.equal(monthly.proration, eur(0));
+  assert.deepEqual(monthly.invoice, { amount: eur(2399.4), date: null });
 });
 
 test("a legacy quote retains the whole invoice and omits the unsupported split and prices", () => {
@@ -126,7 +127,7 @@ test("a legacy quote retains the whole invoice and omits the unsupported split a
   assert.equal(state.unitPrice, null);
   assert.equal(state.proration, null);
   assert.equal(state.nextQuantity, 11);
-  assert.deepEqual(state.invoice, { amount: "$100.00", date: null });
+  assert.deepEqual(state.invoice, { amount: usd(100), date: null });
   assert.deepEqual(state.rows, [
     { kind: "available", now: 0, after: 1 },
     { kind: "total", now: 10, after: 11 },
@@ -143,9 +144,9 @@ test("zero seats leave occupancy and the authorized summary invoice unchanged", 
   const state = addSeatsState({ workspace, selectedDelta: 0, preview: annualPreview, summary });
   assert.ok(state.rows.every(({ now, after }) => now === after));
   assert.equal(state.nextQuantity, null);
-  assert.equal(state.unitPrice, "$13.33");
-  assert.equal(state.proration, "$0.00");
-  assert.deepEqual(state.invoice, { amount: "$1,267.00", date: null });
+  assert.equal(state.unitPrice, usd(13.33));
+  assert.equal(state.proration, usd(0));
+  assert.deepEqual(state.invoice, { amount: usd(1267), date: null });
   assert.equal(
     addSeatsState({ workspace, selectedDelta: 0, preview: annualPreview }).invoice,
     null

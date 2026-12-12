@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const read = (relativePath) => fs.readFileSync(path.join(__dirname, "../..", relativePath), "utf8");
+const read = (relativePath) => fs.readFileSync(path.join(__dirname, "../..", relativePath), "utf8").replaceAll("\r\n", "\n");
 
 test("syncing analytics never adopts unattributed counters", () => {
   assert.equal(

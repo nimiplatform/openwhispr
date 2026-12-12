@@ -7,6 +7,7 @@ const {
   installBrowserGlobals,
   installHostDom,
 } = require("../lib/rendererTestHarness");
+const { usd } = require("../lib/currencyFixture");
 
 async function mountDialog(t, props, { realView = false } = {}) {
   let root;
@@ -256,7 +257,7 @@ test("several addresses show the seats they add, priced by their own preview", a
   });
   await React.act(async () => {});
 
-  assert.equal(latest().seatCostLine, 'workspaces.invite.seatCost|{"amount":"$12.00"}');
+  assert.equal(latest().seatCostLine, `workspaces.invite.seatCost|{"amount":"${usd(12)}"}`);
 
   await React.act(async () => latest().dispatch({ type: "draft", text: "b@x.com," }));
   // Never silent while the price for two seats is on its way.
@@ -266,7 +267,7 @@ test("several addresses show the seats they add, priced by their own preview", a
   assert.deepEqual(globalThis.__previewCalls, [1, 2]);
   assert.equal(
     latest().seatCostLine,
-    'workspaces.invite.seatCostMany|{"count":2,"amount":"$24.00"}'
+    `workspaces.invite.seatCostMany|{"count":2,"amount":"${usd(24)}"}`
   );
 });
 
@@ -315,12 +316,12 @@ test("a zero proration prices both single and batch invitations at zero", async 
     initialEmail: "a@x.com",
   });
 
-  assert.equal(latest().seatCostLine, 'workspaces.invite.seatCost|{"amount":"$0.00"}');
+  assert.equal(latest().seatCostLine, `workspaces.invite.seatCost|{"amount":"${usd(0)}"}`);
   await React.act(async () => latest().dispatch({ type: "draft", text: "b@x.com," }));
   await React.act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
   assert.equal(
     latest().seatCostLine,
-    'workspaces.invite.seatCostMany|{"count":2,"amount":"$0.00"}'
+    `workspaces.invite.seatCostMany|{"count":2,"amount":"${usd(0)}"}`
   );
 });
 
@@ -372,11 +373,11 @@ test("account switch hides the current invite quote and drops a late batch from 
   await React.act(async () => {
     resolveNewQuote({ ...quote, seats_used: 4, proration_amount: 700 });
   });
-  assert.equal(latest().seatCostLine, 'workspaces.invite.seatCost|{"amount":"$7.00"}');
+  assert.equal(latest().seatCostLine, `workspaces.invite.seatCost|{"amount":"${usd(7)}"}`);
   await React.act(async () => {
     resolveOldBatch({ ...quote, next_quantity: 7, proration_amount: 2400 });
   });
-  assert.equal(latest().seatCostLine, 'workspaces.invite.seatCost|{"amount":"$7.00"}');
+  assert.equal(latest().seatCostLine, `workspaces.invite.seatCost|{"amount":"${usd(7)}"}`);
 });
 
 test("billing permission loss drops invite prices and requires a fresh quote on return", async (t) => {
@@ -402,7 +403,7 @@ test("billing permission loss drops invite prices and requires a fresh quote on 
 
   await switchRole("owner");
   await React.act(async () => requests.shift()(quote));
-  assert.match(latest().seatCostLine, /\$7\.00/);
+  assert.ok(latest().seatCostLine.includes(usd(7)));
   await React.act(async () => latest().dispatch({ type: "draft", text: "b@x.com," }));
   await React.act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
   await switchRole("admin");
@@ -411,7 +412,7 @@ test("billing permission loss drops invite prices and requires a fresh quote on 
   await React.act(async () => requests.shift()(quote));
   assert.equal(latest().seatCostLine, null, "late batch from the previous visit");
   await React.act(async () => requests.shift()({ ...quote, seats_used: 4 }));
-  assert.match(latest().seatCostLine, /\$7\.00/);
+  assert.ok(latest().seatCostLine.includes(usd(7)));
   await switchRole("admin");
   assert.equal(latest().seatCostLine, null, "already rendered price disappears");
   assert.deepEqual(globalThis.__previewCalls, [1, 1, 2, 1]);

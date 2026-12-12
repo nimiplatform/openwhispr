@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const React = require("react");
 const { createRendererServer, installHappyDom } = require("../lib/rendererTestHarness");
+const { usd } = require("../lib/currencyFixture");
 
 const W = "settingsPage.billing.workspace";
 const UPDATE_PAYMENT = `${W}.actions.updatePayment`;
@@ -429,7 +430,7 @@ test("owner billing details use the viewed workspace and disappear when its role
   assert.equal(has(`${W}.details.ends`), true);
   assert.equal(has(`${W}.details.firstInvoice`), false);
   assert.equal(has(`${W}.details.finalInvoice`), true);
-  assert.equal(has("Dec 23, 2026 · $720.00"), true);
+  assert.equal(has(`Dec 23, 2026 · ${usd(720)}`), true);
   assert.equal(has(`${W}.interval.annual`), true);
   assert.equal(has(`${W}.planLine.seatPrice`), true);
   assert.equal(text().includes("billing@example.test"), true);
@@ -440,7 +441,7 @@ test("owner billing details use the viewed workspace and disappear when its role
   assert.equal(has(`${W}.details.ends`), false);
   assert.equal(has(`${W}.details.finalInvoice`), false);
   assert.equal(has(`${W}.details.nextInvoice`), true);
-  assert.equal(has("$720.00"), true);
+  assert.equal(has(usd(720)), true);
   await render(workspace({ id: "viewed", role: "member" }));
   assert.equal(has(`${W}.workspaceDetails`), true);
   assert.equal(has(`${W}.billingDetails`), false);
