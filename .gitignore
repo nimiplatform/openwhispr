@@ -348,3 +348,6 @@ android/app/src/main/assets/capacitor.plugins.json
 # would pin every other build to an old publication; without it, a committed pinned
 # registryMetadata.json fails model-registry:verify.
 src/models/registryBundle.json
+
+# App-owned workspace and test session data
+/.openwhispr-nimi/

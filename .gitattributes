@@ -15,3 +15,6 @@ AGENTS.md text eol=lf
 model-registry/** text=auto eol=lf
 src/models/modelRegistryData.json text eol=lf
 src/models/registry* text eol=lf
+NIMI_APP.md text eol=lf
+NIMI_APP.*.md text eol=lf
+NIMI_RELEASE_NOTES.md text eol=lf

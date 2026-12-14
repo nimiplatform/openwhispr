@@ -1,12 +1,13 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { version } = require("../../package.json");
 const { createElement } = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { installBrowserGlobals } = require("../lib/rendererTestHarness");
 
 test("Nimi manages app updates and refuses direct updater actions", async (t) => {
   installBrowserGlobals(t, {
-    window: { electronAPI: { getAppVersion: async () => ({ version: "1.12.0" }) } },
+    window: { electronAPI: { getAppVersion: async () => ({ version }) } },
   });
   const { useUpdater } = await import("../../src/hooks/useUpdater.ts");
   let updater;
@@ -19,7 +20,7 @@ test("Nimi manages app updates and refuses direct updater actions", async (t) =>
   assert.equal(updater.status.updateMode, "it_managed");
   assert.equal(updater.status.isSupported, false);
   assert.equal(updater.info, null);
-  assert.equal(await updater.getAppVersion(), "1.12.0");
+  assert.equal(await updater.getAppVersion(), version);
 
   const expectedRefusal = {
     success: false,

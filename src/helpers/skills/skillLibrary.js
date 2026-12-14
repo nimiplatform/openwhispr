@@ -849,13 +849,20 @@ class SkillLibrary {
     if (walked.tooMany) return folderProblem(name, "tooManyFiles");
     if (walked.bytes > SKILL_LIMITS.maxBytes) return folderProblem(name, "tooLarge");
 
-    const cached = this.inspected.get(name);
-    if (cached?.fingerprint === walked.fingerprint) return cached;
     let files;
+    let fingerprint;
     try {
+      // Two edits can have the same size and timestamps. Check the instructions
+      // before reusing their validation or reading the larger attachments.
+      const entry = walked.files.find((file) => file.path === "SKILL.md");
+      const markdown = entry && fs.readFileSync(entry.fullPath);
+      const digest = markdown ? crypto.createHash("sha256").update(markdown).digest("hex") : "";
+      fingerprint = walked.fingerprint + digest;
+      const cached = this.inspected.get(name);
+      if (cached?.fingerprint === fingerprint) return cached;
       files = walked.files.map((file) => ({
         path: file.path,
-        data: fs.readFileSync(file.fullPath),
+        data: file === entry ? markdown : fs.readFileSync(file.fullPath),
       }));
     } catch (error) {
       debugLogger.warn("Could not read a skill's files", { name, error: error.message }, "skills");
@@ -864,7 +871,7 @@ class SkillLibrary {
     const inspected = {
       ...validateSkillFiles(files, { folderName: name, source: "disk" }),
       hash: contentHash(files),
-      fingerprint: walked.fingerprint,
+      fingerprint,
       tooLargeToSync: sizeProblem(files, SYNC_LIMITS) !== null,
     };
     this.inspected.set(name, inspected);

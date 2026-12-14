@@ -979,6 +979,24 @@ test("a refused archive leaves nothing on disk", async (t) => {
   assert.equal(fs.existsSync(path.join(userDataDir, "escape.md")), false);
 });
 
+test("a same-size SKILL.md rewrite with unchanged file metadata is revalidated", (t) => {
+  const { library, skillsDir } = setup(t);
+  writeFolder(skillsDir, "cached", { "SKILL.md": skillText("cached", "Original.") });
+  const markdown = path.join(skillsDir, "cached", "SKILL.md");
+  const lstat = fs.lstatSync;
+  const before = lstat(markdown);
+  // Filesystems can report the same timestamps for both writes.
+  t.mock.method(fs, "lstatSync", (target, ...args) =>
+    String(target) === markdown ? before : lstat(target, ...args)
+  );
+  assert.equal(library.scan()[0].valid, true);
+  fs.writeFileSync(markdown, readSkill(skillsDir, "cached").replace("description:", "descriptioX:"));
+  const [changed] = library.scan();
+  assert.equal(changed.valid, false);
+  assert.equal(changed.problem.code, "missingDescription");
+  assert.equal(library.setEnabled("cached", true), false);
+});
+
 test("a future-dated attachment does not hide an equal-length invalid skill edit", (t) => {
   const { library, skillsDir } = setup(t);
   writeFolder(skillsDir, "cached", {
