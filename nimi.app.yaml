@@ -109,7 +109,6 @@ metadata:
           - id: model-choice
             title: Choose a model for each task
             description: Set up transcription, text generation, search embeddings and speaker recognition in Nimi.
-            showcase_id: choose-models
       zh:
         tagline: 把录音变成笔记
         highlights:
@@ -120,7 +119,6 @@ metadata:
           - id: model-choice
             title: 为不同任务选择模型
             description: 在 Nimi 中分别配置语音转写、文本生成、搜索向量与说话人模型。
-            showcase_id: choose-models
     media:
       capsule_wide:
         default: assets/storefront/capsule.webp
@@ -139,15 +137,6 @@ metadata:
           title: { en: From a recording to a note, zh: 从录音到笔记 }
           caption: { en: A synthetic studio announcement transcribed through Nimi Runtime and saved as a note., zh: 合成的工作室通知经 Nimi Runtime 转写并保存为笔记。 }
           alt: { en: OpenWhispr displaying a saved transcript about a Saturday studio session, zh: OpenWhispr 笔记中显示周六工作室活动的转录文字 }
-        - id: choose-models
-          kind: poster
-          default: assets/storefront/choose-models.webp
-          locales: { zh: assets/storefront/choose-models-zh.webp }
-          target_carrier: all
-          is_fictional_sample: false
-          title: { en: Models for the workspace, zh: 工作区的模型 }
-          caption: { en: The model settings show the Nimi selections applied to OpenWhispr., zh: 模型设置页显示已应用到 OpenWhispr 的 Nimi 模型选项。 }
-          alt: { en: The model hub shows the selected local speech and text models., zh: 模型面板显示已选择的本机语音与文本模型。 }
 local_development:
   electron:
     renderer_origin: http://127.0.0.1:5183
