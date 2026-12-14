@@ -137,6 +137,15 @@ metadata:
           title: { en: From a recording to a note, zh: 从录音到笔记 }
           caption: { en: A synthetic studio announcement transcribed through Nimi Runtime and saved as a note., zh: 合成的工作室通知经 Nimi Runtime 转写并保存为笔记。 }
           alt: { en: OpenWhispr displaying a saved transcript about a Saturday studio session, zh: OpenWhispr 笔记中显示周六工作室活动的转录文字 }
+        - id: audio-upload
+          kind: poster
+          default: assets/storefront/audio-upload-en.webp
+          locales: { zh: assets/storefront/audio-upload-zh.webp }
+          target_carrier: desktop
+          is_fictional_sample: false
+          title: { en: Import a recording, zh: 导入录音 }
+          caption: { en: Drop an audio or video file here and choose whether to identify different speakers., zh: 拖入音频或视频文件，选择是否区分不同说话人。 }
+          alt: { en: The Upload page shows a file drop area and the Speaker detection switch turned off., zh: 上传页显示文件拖放区和处于关闭状态的说话人检测开关。 }
 local_development:
   electron:
     renderer_origin: http://127.0.0.1:5183
