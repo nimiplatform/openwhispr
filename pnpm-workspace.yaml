@@ -5,7 +5,6 @@ overrides:
 patchedDependencies:
   "ehbp@0.2.5": patches/ehbp@0.2.5.patch
 onlyBuiltDependencies:
-  - better-sqlite3
   - electron
   - esbuild
   - ffmpeg-static
