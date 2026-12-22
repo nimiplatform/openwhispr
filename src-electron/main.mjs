@@ -83,6 +83,7 @@ app.whenReady().then(() => {
     onSessionInvalidated: () => {
       diagnose("session-invalidated");
       nimiAI.invalidate();
+      void business.default.stopActiveCapture?.("session-invalidated");
       business.default.resetNimiSessionWindows();
     },
   });

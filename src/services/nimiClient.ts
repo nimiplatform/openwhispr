@@ -7,6 +7,10 @@ import {
   type NimiShellElement,
 } from "@nimiplatform/app-shell/runtime";
 import { createNimiRequestRunner } from "./nimiRequest";
+import {
+  bindNimiShellLifecycle,
+  publishNimiShellLifecycle,
+} from "./nimiShellLifecycle";
 import { isControlPanelWindow } from "../utils/windowContext";
 import { usePolicyStore } from "../stores/policyStore";
 import NIMI_SLOTS from "../constants/nimiSlots.json";
@@ -17,6 +21,7 @@ export const NIMI_AI_SLOTS = NIMI_SLOTS;
 
 let client: NimiLocalAppClient | null = null;
 let desktopShellInitialized = false;
+let unbindShellLifecycle: (() => void) | null = null;
 
 export function onNimiSlotChange(slotId: string, refresh: () => void): () => void {
   const changed = (event: Event) => {
@@ -39,9 +44,28 @@ export function initNimiDesktopShell(): NimiShellElement | null {
     (document.head ?? document.documentElement).appendChild(script);
   }
   const shell = ensureNimiShellMounted(document);
+  if (shell && !unbindShellLifecycle) {
+    unbindShellLifecycle = bindNimiShellLifecycle(shell, {
+      onClearPrivateState: () => {
+        client = null;
+      },
+      onTransition: (transition) => {
+        publishNimiShellLifecycle(transition);
+      },
+    });
+  }
   if (!desktopShellInitialized && typeof window !== "undefined") {
     desktopShellInitialized = true;
-    window.addEventListener("pagehide", () => getNimiShell()?.session?.dispose(), { once: true });
+    window.addEventListener(
+      "pagehide",
+      () => {
+        unbindShellLifecycle?.();
+        unbindShellLifecycle = null;
+        desktopShellInitialized = false;
+        getNimiShell()?.session?.dispose();
+      },
+      { once: true }
+    );
   }
   return shell;
 }

@@ -6693,6 +6693,23 @@ class IPCHandlers {
       );
     };
 
+    // Unconditionally stop any active meeting recording session and native capture
+    // helpers when the app quits or Nimi invalidates the protected session.
+    this._stopActiveCapture = (reason = "app-quit") => {
+      meetingConnectionOptions = null;
+      this._activeEnterpriseAudioMeeting = false;
+      this.meetingDetectionEngine?.setUserRecording(false);
+      const stopped = meetingTranscriptionLifecycle
+        .stopSession(undefined, { cancel: true, reason })
+        .catch((error) =>
+          debugLogger.warn("Active capture stop failed", { error: error?.message, reason })
+        );
+      const retired = retireMeetingCapture().catch((error) =>
+        debugLogger.warn("Native capture retirement failed", { error: error?.message, reason })
+      );
+      return Promise.allSettled([stopped, retired]);
+    };
+
     const commitMeetingCapture = (current, segments, sessionId, status) =>
       require("./meetingCapturePersistence").commitMeetingCapture(
         this,

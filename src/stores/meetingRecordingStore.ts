@@ -58,6 +58,7 @@ import {
   teardownFailedMeetingRecordingSetup,
 } from "../helpers/meetingRecordingSession";
 import { prepareNimiAIWork } from "../services/nimiClient";
+import { subscribeNimiShellLifecycle } from "../services/nimiShellLifecycle";
 
 export interface TranscriptSegment {
   id: string;
@@ -2424,6 +2425,64 @@ if (typeof window !== "undefined") {
   });
 }
 
+// Synchronous media teardown for pagehide/window-close when async AudioWorklet
+// flush cannot run before the renderer exits.
+function releaseCaptureSync(): void {
+  prepareController?.abort();
+  micRecovery?.stop();
+  micRecovery = null;
+  try {
+    micProcessor?.disconnect();
+  } catch {}
+  micProcessor = null;
+  try {
+    micSource?.disconnect();
+  } catch {}
+  micSource = null;
+  try {
+    micAnalyser?.disconnect();
+  } catch {}
+  micAnalyser = null;
+  try {
+    micStream?.getTracks().forEach((t) => t.stop());
+  } catch {}
+  micStream = null;
+  try {
+    micContext?.close().catch(() => {});
+  } catch {}
+  micContext = null;
+  try {
+    systemProcessor?.disconnect();
+  } catch {}
+  systemProcessor = null;
+  try {
+    systemSource?.disconnect();
+  } catch {}
+  systemSource = null;
+  try {
+    systemStream?.getTracks().forEach((t) => t.stop());
+  } catch {}
+  systemStream = null;
+  try {
+    systemContext?.close().catch(() => {});
+  } catch {}
+  systemContext = null;
+  if (pushConfigTimeout) {
+    clearTimeout(pushConfigTimeout);
+    pushConfigTimeout = null;
+  }
+  isPrepared = false;
+  isRecordingFlag = false;
+  isStartingFlag = false;
+  sessionSystemAudioActive = false;
+  useMeetingRecordingStore.setState({
+    isRecording: false,
+    isTranscribing: false,
+    micCaptureStatus: "inactive",
+    currentMicLevel: 0,
+  });
+}
+
 // A reload (Sign in, SSO completion, the crash screen's Reload) replaces this
 // page mid-recording: main's owner-loss teardown ends the session, and this
 // module's state goes with the page before stopRecording can save what was said
@@ -2434,7 +2493,34 @@ if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", () => {
     void persistLiveTranscript();
   });
+  window.addEventListener("pagehide", () => {
+    if (
+      isRecordingFlag ||
+      isStartingFlag ||
+      micStream ||
+      systemStream ||
+      micContext ||
+      systemContext
+    ) {
+      releaseCaptureSync();
+    }
+  });
 }
+
+subscribeNimiShellLifecycle((transition) => {
+  if (!transition.stopActiveCapture && !transition.clearPrivateState) return;
+  try {
+    micStream?.getTracks().forEach((t) => t.stop());
+  } catch {}
+  try {
+    systemStream?.getTracks().forEach((t) => t.stop());
+  } catch {}
+  if (isRecordingFlag || isStartingFlag) {
+    void stopRecording(undefined, transition.clearPrivateState ? "account-change" : "error");
+  } else if (micStream || systemStream || micContext || systemContext) {
+    releaseCaptureSync();
+  }
+});
 
 // Throttled resize listener — keeps layout reflows during drag from thrashing
 // React. Registered once at module load; the store outlives any view.

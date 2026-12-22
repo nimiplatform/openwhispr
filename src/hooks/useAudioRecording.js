@@ -24,6 +24,7 @@ import { getOnboardingDemoKind } from "../utils/onboardingDemo";
 import { buildLiveTranscriptionPreview } from "../utils/transcriptionPreview";
 import { canStartDictation } from "../utils/dictationReadiness";
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
+import { subscribeNimiShellLifecycle } from "../services/nimiShellLifecycle";
 
 // Maps a failed selection-replacement code to its `selectionEditing.*` toast
 // detail key; unlisted codes fall back to the generic "unavailable" message.
@@ -1233,8 +1234,53 @@ export const useAudioRecording = (toast, options = {}) => {
       }
     });
 
+    const handlePageHide = () => {
+      preparationGenerationRef.current += 1;
+      if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
+      audioManagerRef.current?.cleanup();
+      if (wasRecordingRef.current) {
+        wasRecordingRef.current = false;
+        window.electronAPI?.unregisterCancelHotkey?.();
+        if (getSettings().pauseMediaOnDictation) {
+          window.electronAPI?.resumeMediaPlayback?.();
+        }
+      }
+    };
+    window.addEventListener("pagehide", handlePageHide);
+
+    const unsubscribeNimiLifecycle = subscribeNimiShellLifecycle((transition) => {
+      if (!transition.stopActiveCapture && !transition.clearPrivateState) return;
+      const manager = audioManagerRef.current;
+      if (!manager) return;
+      const state = manager.getState?.();
+      if (
+        state?.isRecording ||
+        state?.isPreparing ||
+        state?.isProcessing ||
+        state?.isStreaming
+      ) {
+        preparationGenerationRef.current += 1;
+        if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
+        setIsPreparing(false);
+        setIsStopping(false);
+        manager.cancelPreparedMicCapture?.();
+        manager.cancelRecording?.();
+        manager.cancelProcessing?.();
+        reportManagerLifecycle(manager);
+        if (wasRecordingRef.current) {
+          wasRecordingRef.current = false;
+          window.electronAPI?.unregisterCancelHotkey?.();
+          if (getSettings().pauseMediaOnDictation) {
+            window.electronAPI?.resumeMediaPlayback?.();
+          }
+        }
+      }
+    });
+
     // Cleanup
     return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      unsubscribeNimiLifecycle();
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
       unsubscribePolicy();

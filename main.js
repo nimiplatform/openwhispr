@@ -20,6 +20,10 @@ module.exports.resetNimiSessionWindows = function resetNimiSessionWindows() {
     );
 };
 
+module.exports.stopActiveCapture = function stopActiveCapture(reason = "session-invalidated") {
+  return stopActiveCaptureInternal(reason);
+};
+
 if (shouldForceXWayland(process.argv)) {
   const { spawn } = require("child_process");
   spawn(process.execPath, [...process.argv.slice(1), XWAYLAND_FLAG], {
@@ -357,6 +361,8 @@ const nimiSessionWindows = createNimiSessionWindowLifecycle({
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.destroy();
     }
+    windowManager.setDictationLifecycleState?.("idle");
+    windowManager.dragManager?.cleanup?.();
     windowManager.mainWindow = null;
     windowManager.controlPanelWindow = null;
   },
@@ -2120,6 +2126,10 @@ if (gotSingleInstanceLock) {
     event.preventDefault();
     performSyncTeardown();
     Promise.allSettled([
+      Promise.race([
+        stopActiveCaptureInternal("app-quit"),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]),
       sidecarRegistry.shutdownAll(),
       Promise.race([
         meetingAuditLog?.closeOpenSession(),
@@ -2180,4 +2190,36 @@ function performSyncTeardown() {
   if (meetingAecManager) meetingAecManager.stop().catch(() => {});
   if (ipcHandlers) ipcHandlers._cleanupTextEditMonitor();
   if (textEditMonitor) textEditMonitor.stopMonitoring();
+}
+
+function stopActiveCaptureInternal(reason = "session-invalidated") {
+  const pending = [];
+  if (windowManager) {
+    try {
+      windowManager.forceStopMacCompoundPush?.(reason);
+    } catch {}
+    try {
+      windowManager.setDictationLifecycleState?.("idle");
+    } catch {}
+    try {
+      windowManager.dragManager?.cleanup?.();
+    } catch {}
+  }
+  if (ipcHandlers?._stopActiveCapture) {
+    pending.push(
+      Promise.resolve(ipcHandlers._stopActiveCapture(reason)).catch(() => undefined)
+    );
+  } else {
+    if (meetingDetectionEngine) {
+      try {
+        meetingDetectionEngine.setUserRecording(false);
+      } catch {}
+    }
+    if (audioTapManager) pending.push(audioTapManager.stop().catch(() => undefined));
+    if (linuxPortalAudioManager) pending.push(linuxPortalAudioManager.stop().catch(() => undefined));
+    if (windowsLoopbackAudioManager)
+      pending.push(windowsLoopbackAudioManager.stop().catch(() => undefined));
+    if (meetingAecManager) pending.push(meetingAecManager.stop().catch(() => undefined));
+  }
+  return Promise.allSettled(pending);
 }

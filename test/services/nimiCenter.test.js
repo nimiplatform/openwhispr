@@ -72,6 +72,27 @@ function modelPill(component, slots) {
 }
 
 test("only the control panel owns the shell and both model pills target its declared slots", async (t) => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { parseAppManifestV2, projectShellBootstrapFromManifest } = await import(
+    "@nimiplatform/app-tools/vite"
+  );
+  const bootstrap = projectShellBootstrapFromManifest(
+    parseAppManifestV2(fs.readFileSync(path.join(__dirname, "../../nimi.app.yaml"), "utf8")),
+    { carrier: "native" }
+  );
+  const previousBootstrap = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "__NIMI_APP_SHELL_BOOTSTRAP__"
+  );
+  globalThis.__NIMI_APP_SHELL_BOOTSTRAP__ = bootstrap;
+  t.after(() => {
+    if (previousBootstrap) {
+      Object.defineProperty(globalThis, "__NIMI_APP_SHELL_BOOTSTRAP__", previousBootstrap);
+    } else {
+      delete globalThis.__NIMI_APP_SHELL_BOOTSTRAP__;
+    }
+  });
   const browser = await installHappyDom(t);
   for (const name of ["customElements", "CSSStyleSheet", "CustomEvent", "MutationObserver", "ShadowRoot", "Document"]) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -94,15 +115,76 @@ test("only the control panel owns the shell and both model pills target its decl
     assert.equal(document.querySelector("nimi-shell"), null);
   }
   browser.happyDOM.setURL("http://localhost/?panel=true");
+  const appRoot = document.createElement("div");
+  appRoot.id = "root";
+  document.body.append(appRoot);
   const shell = initNimiDesktopShell();
   assert.equal(initNimiDesktopShell(), shell);
   assert.equal(document.querySelectorAll("nimi-shell").length, 1);
+  assert.ok(document.getElementById("nimi-shell-bootstrap"));
+  assert.equal(shell.parentElement, document.body);
+  assert.equal(shell.contains(appRoot), false, "<nimi-shell> must be an empty sibling of #root");
   const targets = [];
   shell.openCenter = (target) => targets.push(target);
   const host = document.createElement("div");
-  document.body.append(host);
+  appRoot.append(host);
   const root = require("react-dom/client").createRoot(host);
   try {
+    // Disconnected clicks open contextual guidance targeting each declared slot.
+    for (const page of ["SettingsPage.tsx", "notes/NotesOnboarding.tsx"]) {
+      React.act(() => root.render(modelPill(page, NIMI_AI_SLOTS)));
+      host.querySelector("nimi-model-pill").shadowRoot.querySelector("button").click();
+    }
+    assert.deepEqual(targets, [
+      {
+        section: "models",
+        slotId: "transcribe",
+        prompt: { action: "models", slotId: "transcribe", feature: "Transcription Model" },
+      },
+      {
+        section: "models",
+        slotId: "main",
+        prompt: { action: "models", slotId: "main", feature: "Writing & Notes Model" },
+      },
+    ]);
+
+    // Connected clicks open the model section directly for each declared slot.
+    targets.length = 0;
+    const connectedScope = {
+      client: {},
+      features: { modelSettings: false },
+      signal: new AbortController().signal,
+      viewKey: "connection-1",
+    };
+    const connectedSnapshot = {
+      identity: {
+        status: "signed-in",
+        user: { displayName: "User" },
+        viewKey: "identity-1",
+        signal: new AbortController().signal,
+      },
+      runtime: { status: "connected", scope: connectedScope },
+      busy: "none",
+      issue: null,
+      pendingRevocation: false,
+      webView: null,
+    };
+    shell.attachSession(
+      {
+        getSnapshot: () => connectedSnapshot,
+        subscribe: () => () => {},
+        start: async () => {},
+        acceptCallback: async () => false,
+        recheck: async () => {},
+        connectRuntime: async () => {},
+        cancelSignIn: () => {},
+        disconnectRuntime: () => {},
+        suspendRuntime: () => {},
+        account: { kind: "desktop-owned", openOwner: async () => {} },
+        dispose: () => {},
+      },
+      { autoStart: false }
+    );
     for (const page of ["SettingsPage.tsx", "notes/NotesOnboarding.tsx"]) {
       React.act(() => root.render(modelPill(page, NIMI_AI_SLOTS)));
       host.querySelector("nimi-model-pill").shadowRoot.querySelector("button").click();
@@ -114,5 +196,6 @@ test("only the control panel owns the shell and both model pills target its decl
   } finally {
     React.act(() => root.unmount());
     shell.remove();
+    appRoot.remove();
   }
 });

@@ -18,6 +18,7 @@ import {
   prepareNimiAIWork,
   runNimiRequest,
 } from "./nimiClient";
+import { subscribeNimiShellLifecycle } from "./nimiShellLifecycle";
 import NIMI_SLOTS from "../constants/nimiSlots.json";
 import { compactTranscriptHistory } from "./ai/transcriptHistory";
 import { abortOnCancel } from "./ai/requestCancellation";
@@ -516,4 +517,11 @@ class ReasoningService {
   }
 }
 
-export default new ReasoningService();
+const reasoningService = new ReasoningService();
+subscribeNimiShellLifecycle((transition) => {
+  if (transition.stopActiveCapture || transition.clearPrivateState) {
+    reasoningService.cancelAllRequests();
+  }
+});
+
+export default reasoningService;

@@ -9,6 +9,7 @@ import { getBaseLanguageCode } from "../../utils/languageSupport";
 import { transcribeFile, type FileTranscriptionConfig } from "../../services/fileTranscription";
 import { analyserRms } from "../../utils/audioLevel";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
+import { subscribeNimiShellLifecycle } from "../../services/nimiShellLifecycle";
 
 export type VoiceDraftStatus = "idle" | "recording" | "transcribing";
 
@@ -227,9 +228,27 @@ export function useVoiceDraft({
     setStatus("idle");
   }, [stop]);
 
-  // Discard silently if the surface unmounts mid-take.
+  // Discard silently if the surface unmounts, hides, or loses its session mid-take.
   useEffect(() => cancel, [cancel]);
   useEffect(() => subscribeAuthBoundary(cancel), [cancel]);
+  useEffect(
+    () =>
+      subscribeNimiShellLifecycle((transition) => {
+        if (transition.stopActiveCapture || transition.clearPrivateState) {
+          cancel();
+        }
+      }),
+    [cancel]
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPageHide = () => {
+      cancel();
+      teardownCapture();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, [cancel, teardownCapture]);
 
   return { status, elapsed, readLevel, start, stop, cancel, streamingOnlyProvider };
 }
