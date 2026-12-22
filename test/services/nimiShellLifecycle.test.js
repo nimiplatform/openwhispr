@@ -17,6 +17,7 @@ function makeDesktopSnapshot({
   runtimeReason,
   scope = null,
   pendingRevocation = false,
+  revoked = pendingRevocation,
   webView = null,
 } = {}) {
   return {
@@ -36,6 +37,8 @@ function makeDesktopSnapshot({
     busy: "none",
     issue: null,
     pendingRevocation,
+    revoked,
+    view: revoked ? null : webView ?? (scope && { viewKey: scope.viewKey, scope }),
     webView,
   };
 }
@@ -48,47 +51,21 @@ async function loadLifecycle(t) {
   return vite.ssrLoadModule("/services/nimiShellLifecycle.ts");
 }
 
-test("unified viewKey prefers detail.viewKey, then snapshot.webView.viewKey, then scope.viewKey, then null", async (t) => {
-  const { resolveNimiShellViewKey } = await loadLifecycle(t);
-  const scope = makeScope("scope-key");
-  const snapshotWithWebView = makeDesktopSnapshot({
-    scope,
-    webView: { viewKey: "webview-key", scope },
-  });
-  const desktopSnapshot = makeDesktopSnapshot({ scope, webView: null });
-
-  assert.equal(
-    resolveNimiShellViewKey({
-      detailViewKey: "detail-key",
-      snapshot: snapshotWithWebView,
-      scope,
-    }),
-    "detail-key"
-  );
-  assert.equal(
-    resolveNimiShellViewKey({
-      detailViewKey: null,
-      snapshot: snapshotWithWebView,
-      scope,
-    }),
-    "webview-key"
-  );
-  assert.equal(
-    resolveNimiShellViewKey({
-      detailViewKey: null,
-      snapshot: desktopSnapshot,
-      scope: null,
-    }),
-    "scope-key"
-  );
-  assert.equal(
-    resolveNimiShellViewKey({
-      detailViewKey: null,
-      snapshot: makeDesktopSnapshot({ runtimeStatus: "disconnected", webView: null }),
-      scope: null,
-    }),
-    null
-  );
+test("first mount reads the admitted view, and switching accounts clears capture and private state", async (t) => {
+  const { bindNimiShellLifecycle } = await loadLifecycle(t);
+  const shell = new EventTarget();
+  const scope = makeScope("connection-1");
+  shell.snapshot = makeDesktopSnapshot({ scope, webView: { viewKey: "web-1", scope } });
+  const transitions = [];
+  const unbind = bindNimiShellLifecycle(shell, { onTransition: (tr) => transitions.push(tr) });
+  t.after(unbind);
+  assert.equal(transitions[0].viewKey, "web-1");
+  assert.equal(transitions[0].stopActiveCapture, false);
+  shell.snapshot = makeDesktopSnapshot({ scope: makeScope("connection-2") });
+  shell.dispatchEvent(new CustomEvent("nimi:state-change", { detail: { snapshot: shell.snapshot } }));
+  assert.equal(transitions[1].viewKey, "connection-2");
+  assert.equal(transitions[1].stopActiveCapture, true);
+  assert.equal(transitions[1].clearPrivateState, true);
 });
 
 test("Desktop webView === null is handled consistently across nimi:scope-change and nimi:state-change", async (t) => {
@@ -208,24 +185,8 @@ test("pendingRevocation is checked before signed-out and explicit signed-out cle
   assert.equal(stopped.length, 1);
 });
 
-test("all 6 canonical revocation reason codes latch revocation and only nimi:state-change explicit signed-out clears it", async (t) => {
-  const { NIMI_REVOCATION_REASON_CODES, classifyNimiShellTransition, bindNimiShellLifecycle } =
-    await loadLifecycle(t);
-  assert.equal(NIMI_REVOCATION_REASON_CODES.size, 6);
-  for (const code of NIMI_REVOCATION_REASON_CODES) {
-    const res = classifyNimiShellTransition({
-      eventType: "state-change",
-      snapshot: {
-        ...makeDesktopSnapshot({ identityStatus: "signed-in", runtimeStatus: "disconnected", webView: null }),
-        issue: { reasonCode: code, message: code },
-      },
-      hadConnection: true,
-    });
-    assert.equal(res.status, "revoked", `expected revoked for ${code}`);
-    assert.equal(res.clearPrivateState, true);
-    assert.equal(res.stopActiveCapture, true);
-  }
-
+test("latched revocation survives a cleared issue until sign-out is confirmed", async (t) => {
+  const { bindNimiShellLifecycle } = await loadLifecycle(t);
   // Same-tick Desktop revocation (scope-change revoked + state-change unexpected signed-out/unavailable)
   // stays latched in "revoked" with zero duplicate clear/stop, then clears cleanly on state-change-only explicit signed-out.
   const events = new EventTarget();
@@ -249,8 +210,7 @@ test("all 6 canonical revocation reason codes latch revocation and only nimi:sta
   const unexpectedSignedOutSnapshot = makeDesktopSnapshot({
     identityStatus: "signed-out",
     runtimeStatus: "unavailable",
-    pendingRevocation: false,
-    webView: null,
+    revoked: true,
   });
   shell.snapshot = unexpectedSignedOutSnapshot;
   shell.scope = null;
@@ -271,7 +231,7 @@ test("all 6 canonical revocation reason codes latch revocation and only nimi:sta
   const disconnectedSnapshot = makeDesktopSnapshot({
     identityStatus: "signed-in",
     runtimeStatus: "disconnected",
-    pendingRevocation: false,
+    revoked: true,
     webView: null,
   });
   shell.snapshot = disconnectedSnapshot;

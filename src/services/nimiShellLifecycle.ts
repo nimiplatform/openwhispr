@@ -45,49 +45,15 @@ export interface NimiShellLifecycleCallbacks {
   readonly onClearPrivateState?: (transition: NimiShellLifecycleTransition) => void;
 }
 
-export const NIMI_REVOCATION_REASON_CODES = new Set<string>([
-  "RUNTIME_CLIENT_SOURCE_PAUSED",
-  "RUNTIME_CLIENT_NOT_ADMITTED",
-  "SOURCE_NOT_ALLOWED",
-  "RUNTIME_CLIENT_CONTEXT_INVALID",
-  "PRIMARY_RUNTIME_BINDING_CHANGED",
-  "RUNTIME_CLIENT_SOURCE_CHANGED",
-]);
-
-export function isNimiSnapshotRevoked(snapshot?: NimiAppSessionSnapshot | null): boolean {
-  if (!snapshot) return false;
-  if (snapshot.pendingRevocation === true) return true;
-  const reasonCode = snapshot.issue?.reasonCode;
-  return typeof reasonCode === "string" && NIMI_REVOCATION_REASON_CODES.has(reasonCode);
-}
-
 export function isNimiExplicitSignedOut(
   snapshot?: NimiAppSessionSnapshot | null,
   detail?: NimiScopeChangeDetail | null
 ): boolean {
-  if (isNimiSnapshotRevoked(snapshot)) return false;
   if (detail?.reason === "signed-out") return true;
   return (
     snapshot?.runtime?.status === "disconnected" &&
     snapshot.runtime.reason === "signed-out"
   );
-}
-
-export function resolveLiveScopeFromSnapshot(
-  snapshot?: NimiAppSessionSnapshot | null
-): NimiAppScope | null {
-  if (!snapshot) return null;
-  if (snapshot.runtime.status === "connected") return snapshot.runtime.scope;
-  return snapshot.webView?.scope ?? null;
-}
-
-export function resolveNimiShellViewKey(input: {
-  detailViewKey?: string | null;
-  snapshot?: NimiAppSessionSnapshot | null;
-  scope?: NimiAppScope | null;
-}): string | null {
-  const effectiveScope = input.scope ?? resolveLiveScopeFromSnapshot(input.snapshot);
-  return input.detailViewKey ?? input.snapshot?.webView?.viewKey ?? effectiveScope?.viewKey ?? null;
 }
 
 export function classifyNimiShellTransition(input: {
@@ -96,28 +62,16 @@ export function classifyNimiShellTransition(input: {
   snapshot?: NimiAppSessionSnapshot | null;
   hadConnection?: boolean;
   previousViewKey?: string | null;
-  revocationLatched?: boolean;
 }): NimiShellLifecycleTransition {
   const snapshot = input.snapshot ?? null;
   const detail = input.detail ?? null;
-  const scope =
-    input.eventType === "scope-change"
-      ? (detail?.scope ?? null)
-      : input.eventType === "revoked"
-        ? null
-        : resolveLiveScopeFromSnapshot(snapshot);
-  const viewKey = resolveNimiShellViewKey({
-    detailViewKey: detail?.viewKey,
-    snapshot,
-    scope,
-  });
+  const scope = snapshot?.view?.scope ?? null;
+  const viewKey = snapshot?.view?.viewKey ?? null;
 
-  // Always evaluate pendingRevocation and all 6 canonical revocation reason codes
-  // before signed-out or disconnected so revocation locks stay engaged.
   if (
     input.eventType === "revoked" ||
     detail?.reason === "revoked" ||
-    isNimiSnapshotRevoked(snapshot)
+    snapshot?.revoked
   ) {
     return {
       status: "revoked",
@@ -141,8 +95,6 @@ export function classifyNimiShellTransition(input: {
     };
   }
 
-  // Desktop snapshots leave `webView === null` even when connected; treat a
-  // live runtime scope consistently across both scope-change and state-change.
   if (scope !== null) {
     const viewChanged = Boolean(
       input.hadConnection &&
@@ -155,36 +107,12 @@ export function classifyNimiShellTransition(input: {
       scope,
       viewKey,
       retained: false,
-      clearPrivateState: false,
+      clearPrivateState: viewChanged,
       stopActiveCapture: viewChanged,
     };
   }
 
-  // Hold the revocation latch across same-tick unexpected signed-out or
-  // disconnected snapshots until explicit signed-out or a fresh live scope arrives.
-  if (input.revocationLatched) {
-    return {
-      status: "revoked",
-      scope: null,
-      viewKey: null,
-      retained: false,
-      clearPrivateState: true,
-      stopActiveCapture: true,
-    };
-  }
-
-  // Unexpected sign-out while previously connected mirrors <nimi-shell> revocation lock.
-  if (snapshot?.identity?.status === "signed-out") {
-    if (input.hadConnection) {
-      return {
-        status: "revoked",
-        scope: null,
-        viewKey: null,
-        retained: false,
-        clearPrivateState: true,
-        stopActiveCapture: true,
-      };
-    }
+  if (snapshot?.identity.status === "signed-out") {
     return {
       status: "signed-out",
       scope: null,
@@ -195,17 +123,7 @@ export function classifyNimiShellTransition(input: {
     };
   }
 
-  // Transient disconnects with a retained webView preserve user work/drafts.
-  const retainedBySnapshot =
-    snapshot?.webView != null &&
-    (snapshot.runtime.status === "recovering" ||
-      snapshot.runtime.status === "connecting" ||
-      (snapshot.runtime.status === "disconnected" && !snapshot.runtime.reason));
-  if (
-    detail?.retained === true ||
-    detail?.reason === "transient-disconnect" ||
-    retainedBySnapshot
-  ) {
+  if (snapshot?.view) {
     return {
       status: "transient-disconnect",
       scope: null,
@@ -228,8 +146,6 @@ export function classifyNimiShellTransition(input: {
     };
   }
 
-  // Non-retained disconnect (including Desktop `webView === null` when runtime
-  // drops from connected to disconnected/unavailable, or manual disconnect).
   const droppedSession = Boolean(
     input.hadConnection ||
       detail?.reason === "manual-disconnect" ||
@@ -252,14 +168,10 @@ export function bindNimiShellLifecycle(
   shell: NimiShellEventTargetLike,
   callbacks: NimiShellLifecycleCallbacks
 ): () => void {
-  let hadConnection = resolveLiveScopeFromSnapshot(shell.snapshot) !== null || shell.scope != null;
-  let lastViewKey = resolveNimiShellViewKey({
-    snapshot: shell.snapshot ?? null,
-    scope: shell.scope ?? null,
-  });
+  let hadConnection = false;
+  let lastViewKey: string | null = null;
   let lastStatus: NimiShellLifecycleStatus | null = null;
-  let lastScope: NimiAppScope | null = shell.scope ?? resolveLiveScopeFromSnapshot(shell.snapshot);
-  let revocationLatched = isNimiSnapshotRevoked(shell.snapshot);
+  let lastScope: NimiAppScope | null = null;
 
   const handle = (
     eventType: "scope-change" | "state-change" | "revoked",
@@ -272,7 +184,6 @@ export function bindNimiShellLifecycle(
       snapshot: snapshot ?? shell.snapshot ?? null,
       hadConnection,
       previousViewKey: lastViewKey,
-      revocationLatched,
     });
     const unchanged =
       transition.status === lastStatus &&
@@ -281,24 +192,12 @@ export function bindNimiShellLifecycle(
       transition.retained === (lastStatus === "transient-disconnect");
     if (unchanged) return;
 
-    const prevStatus = lastStatus;
     lastStatus = transition.status;
     lastScope = transition.scope;
     lastViewKey = transition.viewKey;
-    if (transition.status === "connected") {
-      hadConnection = true;
-      revocationLatched = false;
-    } else if (transition.status === "revoked") {
-      hadConnection = false;
-      revocationLatched = true;
-    } else if (transition.status === "signed-out") {
-      hadConnection = false;
-      revocationLatched = false;
-    } else if (transition.status === "disconnected") {
-      hadConnection = false;
-    }
+    hadConnection = transition.status === "connected" || transition.retained;
 
-    if (transition.clearPrivateState && prevStatus !== transition.status) {
+    if (transition.clearPrivateState) {
       callbacks.onClearPrivateState?.(transition);
     }
     if (transition.stopActiveCapture) {
@@ -322,6 +221,7 @@ export function bindNimiShellLifecycle(
   shell.addEventListener("nimi:scope-change", onScopeChange);
   shell.addEventListener("nimi:state-change", onStateChange);
   shell.addEventListener("nimi:revoked", onRevoked);
+  handle("state-change", null, shell.snapshot);
 
   return () => {
     shell.removeEventListener("nimi:scope-change", onScopeChange);

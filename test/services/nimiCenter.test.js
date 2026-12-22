@@ -167,6 +167,8 @@ test("only the control panel owns the shell and both model pills target its decl
       busy: "none",
       issue: null,
       pendingRevocation: false,
+      revoked: false,
+      view: { viewKey: connectedScope.viewKey, scope: connectedScope },
       webView: null,
     };
     shell.attachSession(
