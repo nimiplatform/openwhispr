@@ -35,3 +35,12 @@ test("timing-only failures stay specific and unrelated or untyped errors are not
     assert.equal(error.messageKey, undefined);
   }
 });
+
+test("removing a model during transcription surfaces the Nimi setup guidance", () => {
+  const error = Object.assign(new Error("ai-config-not-found"), {
+    reasonCode: "AI_CONFIG_NOT_FOUND",
+  });
+  const event = ipcErrorFields(describeTranscriptionOptionError(error, { timestamps: true }));
+  assert.equal(event.messageKey, "notes.meeting.noProviderSelected");
+  assert.equal(event.settingsTarget, "speechToText");
+});

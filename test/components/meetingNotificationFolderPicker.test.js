@@ -176,7 +176,7 @@ test("cold start honestly lists five folders and selection never starts a meetin
   await c.click(c.byLabel("Private / Calls 1"));
   assert.equal(c.calls.filter((x) => x[0] === "select").length, 1);
   assert.equal(c.calls.filter((x) => x[0] === "start").length, 0);
-  await c.click(c.button("Join and transcribe"));
+  await c.click(c.button("Join, record and transcribe"));
   assert.equal(c.calls.filter((x) => x[0] === "start").length, 1);
 });
 
@@ -225,7 +225,7 @@ test("canceling a delayed create ignores its late selection and keeps Start disa
   await c.type(c.byLabel("Name"), "Late folder");
   await c.click(c.button("Create & select"));
   await c.click(c.button("Cancel"));
-  assert.equal(c.button("Join and transcribe").disabled, true);
+  assert.equal(c.button("Join, record and transcribe").disabled, true);
   await React.act(async () =>
     resolve({
       success: true,
@@ -233,7 +233,7 @@ test("canceling a delayed create ignores its late selection and keeps Start disa
     })
   );
   assert.equal(c.calls.length, 0);
-  assert.equal(c.button("Join and transcribe").disabled, false);
+  assert.equal(c.button("Join, record and transcribe").disabled, false);
 });
 module.exports = { mount, contexts };
 
@@ -344,7 +344,7 @@ test("default Start remains available when destination loading fails", async (t)
       code: "FOLDERS_UNAVAILABLE",
     }),
   });
-  await c.click(c.button("Join and transcribe"));
+  await c.click(c.button("Join, record and transcribe"));
   assert.equal(c.calls.filter((x) => x[0] === "start").length, 1);
 });
 
@@ -375,11 +375,11 @@ test("a late existing root note replaces choices with an explanation in the same
       context: { ...contexts(), existingNote: linked },
     }),
   });
-  await c.click(c.button("Join and transcribe"));
+  await c.click(c.button("Join, record and transcribe"));
   assert.equal(c.container.querySelectorAll('[role="dialog"]').length, 1);
   assert.equal(c.container.querySelector('[role="listbox"]'), null);
   assert.ok(c.container.textContent.includes("Team · Shared"));
-  assert.ok(c.button("Join and transcribe"));
+  assert.ok(c.button("Join, record and transcribe"));
 });
 
 test("folder refresh cannot discard the intentional focus acknowledgment", async (t) => {

@@ -7,6 +7,7 @@ const tokenStore = require("./tokenStore");
 const nimiEmbeddings = require("./nimiEmbeddings");
 const speakerEmbeddings = require("./speakerEmbeddings");
 const businessAI = require("./nimiBusinessAI");
+const { requireNimiTranscriptionModel } = require("./nimiTranscriptionConfig");
 const { describeTranscriptionOptionError } = require("./transcriptionOptionError");
 const { MAX_ENCODED_BYTES } = require("./screenContextCapture");
 const { runNimiAudioJob } = require("./nimiAsyncAudioJob");
@@ -754,15 +755,17 @@ function openMeetingWorkForRequester(input, callbacks) {
       root: path.join(getAppDataDirectory(), "meeting-work"),
       signal: scope.controller.signal,
       assertCurrent: () => assertCurrent(scope),
-      transcribe: (audio) =>
-        transcribe(scope, {
+      transcribe: async (audio) => {
+        await requireNimiTranscriptionModel(scope.services.aiConfig, scope.controller.signal);
+        return transcribe(scope, {
           audio,
           mimeType: "audio/wav",
           language: input.payload.language || "",
           prompt: input.payload.prompt || "",
           timestamps: true,
           diarization: callbacks.getDiarization?.() ?? input.payload.diarization === true,
-        }),
+        });
+      },
       onResult: callbacks.onResult,
       onError: callbacks.onError,
     });

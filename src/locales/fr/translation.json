@@ -1350,7 +1350,7 @@
   "upcoming": {
     "now": "En cours",
     "untitledEvent": "Événement sans titre",
-    "joinAndTranscribe": "Rejoindre et transcrire",
+    "joinAndTranscribe": "Rejoindre, enregistrer et transcrire",
     "takeNotes": "Prendre des notes",
     "noEventsToday": "Plus de réunions aujourd'hui",
     "emptyDayDescription": "L'heure d'aller toucher un peu d'herbe",
@@ -2789,7 +2789,7 @@
       },
       "meetingHotkey": {
         "title": "Raccourci mode réunion",
-        "description": "Démarrer le mode réunion et ancrer le panneau sur le côté de l'écran",
+        "description": "Lancer l’enregistrement et la transcription de la réunion et ouvrir le panneau dans la disposition choisie.",
         "layoutLabel": "Lors du déclenchement par raccourci, ouvrir en :",
         "layoutFullWidth": "Pleine largeur",
         "layoutSidePanel": "Panneau latéral"
@@ -3025,7 +3025,7 @@
       "modelListUpdates": "Mises à jour de la liste des modèles",
       "modelListUpdatesDescription": "Consulte toutes les 15 minutes la liste publique des modèles d'OpenWhispr sur GitHub pour repérer les modèles nouveaux et retirés. Les changements prennent pleinement effet après un redémarrage.",
       "audioRetention": "Conservation de l'audio",
-      "audioRetentionDescription": "Stocke l'audio de dictée localement pour la retranscription et le téléchargement. Les fichiers audio de cet appareil sont automatiquement supprimés après la période de conservation, quel que soit le compte qui les a enregistrés. L'audio des réunions n'est jamais stocké.",
+      "audioRetentionDescription": "Conserver les dictées sur cet appareil pour les télécharger ou les retranscrire. Les dictées expirées de tous les comptes sont supprimées automatiquement. Les enregistrements de réunion sont conservés séparément avec la note sur cet appareil, même si la transcription échoue. Ce réglage ne les supprime pas.",
       "audioRetentionDisabled": "Désactivé",
       "retentionDays_one": "{{count}} jour",
       "retentionDays_other": "{{count}} jours",
@@ -4777,7 +4777,7 @@
       "restrictedByOrg": "La transcription des réunions est restreinte par votre organisation.",
       "unsupportedSelfHosted": "L'enregistrement de notes ne peut pas encore utiliser un serveur auto-hébergé. Ouvrez les Réglages et choisissez Local ou un fournisseur en streaming.",
       "unsupportedProvider": "L'enregistrement de notes ne peut pas utiliser {{provider}} pour la transcription en direct. Ouvrez les Réglages et choisissez Local ou un fournisseur en streaming.",
-      "noProviderSelected": "Aucun fournisseur n'est sélectionné pour l'enregistrement de notes. Ouvrez les Réglages et choisissez Local ou un fournisseur en streaming.",
+      "noProviderSelected": "Vérifiez la connexion à Nimi puis choisissez un modèle de transcription via le bouton Nimi au bord de la fenêtre avant de réessayer.",
       "signInRequired": "L'enregistrement de notes nécessite d'être connecté. Veuillez vous connecter.",
       "signInExpired": "Votre session a expiré : l'enregistrement de notes ne peut pas renouveler sa connexion et risque de s'arrêter. Reconnectez-vous une fois cet enregistrement terminé.",
       "systemAudioSilent": {
@@ -6885,8 +6885,8 @@
       "starting": "Votre réunion va commencer. Vous voulez prendre des notes ?",
       "underway": "On dirait que votre réunion est déjà en cours. Vous voulez prendre des notes ?"
     },
-    "start": "Prendre des notes",
-    "join": "Rejoindre et transcrire",
+    "start": "Enregistrer et transcrire",
+    "join": "Rejoindre, enregistrer et transcrire",
     "joinOnly": "Rejoindre la réunion",
     "folders": {
       "choose": "Choisir le dossier de réunion",

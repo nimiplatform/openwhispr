@@ -83,6 +83,7 @@ import ProfileMenu from "./ProfileMenu";
 import { getCachedPlatform } from "../utils/platform";
 import { isAccessibilitySkipped } from "../utils/permissions";
 
+import { isNotesOnboardingComplete } from "../hooks/useNotesOnboarding";
 import { startRecordingForNote, useCreateNote } from "../hooks/useCreateNote";
 import { useSignInCloudNudge } from "../hooks/useSignInCloudNudge";
 import {
@@ -248,7 +249,7 @@ export default function ControlPanel({
   // Main resolves where new private notes go from the workspace this window has active.
   useEffect(startWorkspaceScopeBridge, []);
   useEnsureDefaultWorkspace();
-  const { createNote } = useCreateNote(canAutoStartMeeting);
+  const { createNote } = useCreateNote();
   // The note is created before the view switches so Notes mounts with it already open.
   const handleNewNote = useCallback(async () => {
     await createNote();
@@ -403,6 +404,13 @@ export default function ControlPanel({
     const drain = async () => {
       const data = await window.electronAPI?.getPendingMeetingNoteNavigation?.();
       if (!data) return;
+      // The editor and its Stop button are hidden during first use. Never queue a
+      // start that could run behind onboarding or replay when setup finishes.
+      const notesOnly = !isNotesOnboardingComplete();
+      const openWithoutRecording = () =>
+        data.noteSessionId
+          ? window.electronAPI?.meetingNoteOpenedWithoutRecording?.(data.noteSessionId)
+          : undefined;
       if (data.navigationId) {
         if (!isCurrent() || data.spaceId == null) {
           await window.electronAPI.confirmMeetingNoteNavigation(data.navigationId, "cancel");
@@ -417,6 +425,10 @@ export default function ControlPanel({
             const { user: recordingUser, t: translate } = recordingIdentityRef.current;
             if (data.noteSessionId)
               meetingNoteSession.current = { id: data.noteSessionId, noteId: note.id };
+            if (notesOnly) {
+              void openWithoutRecording();
+              return;
+            }
             void handleMeetingRecordingRequest({
               args: {
                 noteId: note.id,
@@ -433,10 +445,7 @@ export default function ControlPanel({
                   args.canAutoStart
                 ),
               restoreFromMeetingMode: () => window.electronAPI?.restoreFromMeetingMode?.(),
-              onSuppressed: () =>
-                data.noteSessionId
-                  ? window.electronAPI?.meetingNoteOpenedWithoutRecording?.(data.noteSessionId)
-                  : undefined,
+              onSuppressed: openWithoutRecording,
               onHandled: () => {},
             }).catch((error) =>
               logger.warn(
@@ -465,6 +474,10 @@ export default function ControlPanel({
         (data.noteSessionId && meetingNoteSession.current?.id !== data.noteSessionId)
       ) {
         if (data.noteSessionId) void window.electronAPI?.meetingNoteClosed?.(data.noteSessionId);
+        return;
+      }
+      if (notesOnly) {
+        await openWithoutRecording();
         return;
       }
       setMeetingRecordingRequest({

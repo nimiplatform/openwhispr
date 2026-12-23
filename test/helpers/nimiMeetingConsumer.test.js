@@ -251,21 +251,29 @@ const uploadedAudioArtifacts = new Map();
 let uploadedAudioArtifactSeq = 0;
 ai.bindServices({
   aiConfig: {
-    get: async () => ({
-      effectiveSelections: [
-        {
-          capabilityContract: "audio.speaker.embed",
-          state: "ready",
-          resource: {
-            oneofKind: "local",
-            local: {
-              loadoutRef: "declared-fixture-loadout",
-              implementation: "declared-fixture-encoder",
-            },
+    get: async ({ slotId }) =>
+      slotId === "transcribe"
+        ? {
+            effectiveSelections:
+              mode === "unconfigured"
+                ? []
+                : [{ capabilityContract: "audio.transcribe", state: "ready" }],
+          }
+        : {
+            effectiveSelections: [
+              {
+                capabilityContract: "audio.speaker.embed",
+                state: "ready",
+                resource: {
+                  oneofKind: "local",
+                  local: {
+                    loadoutRef: "declared-fixture-loadout",
+                    implementation: "declared-fixture-encoder",
+                  },
+                },
+              },
+            ],
           },
-        },
-      ],
-    }),
   },
   ai: {
     artifacts: {
@@ -400,6 +408,29 @@ test("original meeting consumers save genuine no-speech/later speech/tails and c
     264000 * 2
   );
 });
+test("removing the transcription model before Stop blocks upload and keeps local recovery", async () => {
+  const id = "meeting-model-removed";
+  const target = database.saveNote("Manual note", "Keep these words", "personal").note;
+  const before = uploadedAudioArtifactSeq;
+  assert.equal(
+    (await invoke("meeting-transcription-start", { sessionId: id, noteId: target.id })).success,
+    true
+  );
+  send("mic", 2400, id);
+  mode = "unconfigured";
+  try {
+    const result = await invoke("meeting-transcription-stop", id);
+    assert.equal(result.success, false);
+    assert.equal(result.messageKey, "notes.meeting.noProviderSelected");
+    assert.equal(uploadedAudioArtifactSeq, before);
+    const saved = database.getNote(target.id);
+    assert.equal(saved.content, "Keep these words");
+    assert.equal(saved.source_media.recordings[0].status, "failed");
+  } finally {
+    mode = "normal";
+  }
+});
+
 test("navigation during a pending tail preserves captured media and refuses later commits", async () => {
   const prior = database.getNote(note.id);
   mode = "pending";

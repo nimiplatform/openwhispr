@@ -824,7 +824,7 @@ export default function PersonalNotesView({
     return () => flushPendingSaves("unmount");
   }, [flushPendingSaves]);
 
-  const { createNote, createNoteIn } = useCreateNote(canAutoStartMeeting);
+  const { createNote, createNoteIn } = useCreateNote();
 
   const handleNotesAdded = useCallback(async () => {
     if (activeFolderId) {

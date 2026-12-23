@@ -1,6 +1,6 @@
 {
   "name": "open-whispr",
-  "version": "1.12.9",
+  "version": "1.12.10",
   "description": "OpenWhispr desktop dictation, notes and assistant powered by the supervised Nimi AI Runtime",
   "main": "dist-electron/main.js",
   "private": true,

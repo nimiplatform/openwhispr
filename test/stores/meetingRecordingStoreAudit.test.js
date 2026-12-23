@@ -88,14 +88,14 @@ test("a start tells main where it came from, and a stop why it ended", async (t)
 
   assert.equal(await startRecordingForNote(note, undefined, "record-button"), true);
   await store.stopRecording(undefined, "auto-end");
-  assert.equal(await startRecordingForNote(note, undefined, "new-note"), true);
+  assert.equal(await startRecordingForNote(note, undefined, "hotkey"), true);
   await store.stopRecording();
 
   assert.deepEqual(
     calls.starts.map((options) => [options.noteId, options.startSource]),
     [
       [NOTE_ID, "record-button"],
-      [NOTE_ID, "new-note"],
+      [NOTE_ID, "hotkey"],
     ]
   );
   assert.deepEqual(
@@ -143,10 +143,10 @@ test("a start the administrator's managed preference disables is reported to mai
   api.isMeetingRecordingDisabled = async () => true;
   const { startRecordingForNote } = await load(t, api);
 
-  assert.equal(await startRecordingForNote(note, undefined, "new-note"), false);
+  assert.equal(await startRecordingForNote(note, undefined, "hotkey"), false);
 
   assert.deepEqual(calls.starts, []);
   assert.deepEqual(calls.refusals, [
-    { noteId: NOTE_ID, startSource: "new-note", reason: "POLICY_MEETING_RECORDING_DISABLED" },
+    { noteId: NOTE_ID, startSource: "hotkey", reason: "POLICY_MEETING_RECORDING_DISABLED" },
   ]);
 });

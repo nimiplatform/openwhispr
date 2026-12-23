@@ -1350,7 +1350,7 @@
   "upcoming": {
     "now": "Now",
     "untitledEvent": "Untitled Event",
-    "joinAndTranscribe": "Join & transcribe",
+    "joinAndTranscribe": "Join, record and transcribe",
     "takeNotes": "Take notes",
     "noEventsToday": "No more meetings today",
     "emptyDayDescription": "Time to touch some grass",
@@ -2783,7 +2783,7 @@
       },
       "meetingHotkey": {
         "title": "Meeting Mode Hotkey",
-        "description": "Start meeting mode and snap the panel to the side of the screen",
+        "description": "Start recording and transcribing a meeting in the selected panel layout.",
         "layoutLabel": "When triggered by hotkey, open in:",
         "layoutFullWidth": "Full width",
         "layoutSidePanel": "Side panel"
@@ -3019,7 +3019,7 @@
       "leaderboardRequiresAccount": "Sign in to manage leaderboard participation.",
       "leaderboardRequiresHistory": "Turn on data retention before joining leaderboards.",
       "audioRetention": "Audio Retention",
-      "audioRetentionDescription": "Store dictation audio locally for re-transcription and download. Audio files on this device are deleted automatically after the retention period, whichever account recorded them. Meeting audio is never stored.",
+      "audioRetentionDescription": "Keep dictation audio on this device for download or transcription. Expired dictation audio is deleted for all accounts. Meeting recordings are stored separately with the note on this device, even if transcription fails. This setting does not delete them.",
       "audioRetentionDisabled": "Disabled",
       "retentionDays_one": "{{count}} day",
       "retentionDays_other": "{{count}} days",
@@ -4770,7 +4770,7 @@
       "restrictedByOrg": "Meeting transcription is restricted by your organization.",
       "unsupportedSelfHosted": "Note Recording can't use a self-hosted endpoint yet. Open Settings and choose Local or a streaming provider.",
       "unsupportedProvider": "Note Recording can't use {{provider}} for live transcription. Open Settings and choose Local or a streaming provider.",
-      "noProviderSelected": "No provider is selected for Note Recording. Open Settings and choose Local or a streaming provider.",
+      "noProviderSelected": "Check your Nimi connection, then choose a transcription model using the Nimi button at the edge of the window and try again.",
       "signInRequired": "Note Recording requires you to be signed in. Please sign in.",
       "signInExpired": "Your sign-in has expired, so Note Recording can't renew its connection and may stop. Sign in again once this recording ends.",
       "systemAudioSilent": {
@@ -6857,8 +6857,8 @@
       "starting": "Your meeting is starting. Want to take notes?",
       "underway": "It sounds like your meeting is underway. Want to take notes?"
     },
-    "start": "Take notes",
-    "join": "Join and transcribe",
+    "start": "Record and transcribe",
+    "join": "Join, record and transcribe",
     "joinOnly": "Join meeting",
     "folders": {
       "choose": "Choose meeting folder",

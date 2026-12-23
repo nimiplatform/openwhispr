@@ -3,6 +3,13 @@ function describeTranscriptionOptionError(error, { timestamps = false, diarizati
   const reason = String(error?.reasonCode || error?.code || "")
     .toLowerCase()
     .replaceAll("_", "-");
+  if (reason === "ai-config-not-found" || reason === "ai-local-configuration-not-configured") {
+    return Object.assign(error, {
+      messageKey: "notes.meeting.noProviderSelected",
+      settingsTarget: "speechToText",
+      technicalDetails: { underlyingError: error.message },
+    });
+  }
   if (reason !== "ai-media-option-unsupported" || (!timestamps && !diarization)) return error;
   return Object.assign(error, {
     messageKey: diarization

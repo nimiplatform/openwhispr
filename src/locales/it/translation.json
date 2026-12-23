@@ -2024,7 +2024,7 @@
       },
       "meetingHotkey": {
         "title": "Scorciatoia modalità meeting",
-        "description": "Avvia la modalità meeting e posiziona il pannello a lato dello schermo",
+        "description": "Avvia la registrazione e la trascrizione della riunione e apri il pannello con il layout scelto.",
         "layoutLabel": "Quando attivata da scorciatoia, apri in:",
         "layoutFullWidth": "Larghezza completa",
         "layoutSidePanel": "Pannello laterale"
@@ -2269,7 +2269,7 @@
       "lastSynced": "Ultima sincronizzazione {{time}}",
       "minutesAgo": "{{count}}m fa",
       "audioRetention": "Conservazione audio",
-      "audioRetentionDescription": "Salva l'audio di dettatura localmente per la ritrascrizione e il download. I file audio su questo dispositivo vengono eliminati automaticamente al termine del periodo di conservazione, qualunque sia l'account che li ha registrati. L'audio delle riunioni non viene mai salvato.",
+      "audioRetentionDescription": "Conserva l’audio delle dettature sul dispositivo per scaricarlo o trascriverlo di nuovo. Le dettature scadute di tutti gli account vengono eliminate automaticamente. Le registrazioni delle riunioni sono salvate separatamente sul dispositivo con la nota, anche se la trascrizione non riesce. Questa impostazione non le elimina.",
       "audioRetentionDisabled": "Disattivato",
       "retentionDays_one": "{{count}} giorno",
       "retentionDays_other": "{{count}} giorni",
@@ -4212,7 +4212,7 @@
       "restrictedByOrg": "La trascrizione delle riunioni è limitata dalla tua organizzazione.",
       "unsupportedSelfHosted": "La registrazione delle note non può ancora usare un endpoint self-hosted. Apri le Impostazioni e scegli Locale o un provider in streaming.",
       "unsupportedProvider": "La registrazione delle note non può usare {{provider}} per la trascrizione dal vivo. Apri le Impostazioni e scegli Locale o un provider in streaming.",
-      "noProviderSelected": "Nessun provider selezionato per la registrazione delle note. Apri le Impostazioni e scegli Locale o un provider in streaming.",
+      "noProviderSelected": "Verifica la connessione a Nimi, scegli un modello di trascrizione con il pulsante Nimi sul bordo della finestra e riprova.",
       "signInRequired": "La registrazione delle note richiede l'accesso. Accedi, per favore.",
       "signInExpired": "La sessione è scaduta, quindi la registrazione delle note non può rinnovare la connessione e potrebbe interrompersi. Accedi di nuovo al termine di questa registrazione.",
       "systemAudioSilent": {
@@ -6375,7 +6375,7 @@
   "upcoming": {
     "now": "In corso",
     "untitledEvent": "Evento senza titolo",
-    "joinAndTranscribe": "Partecipa e trascrivi",
+    "joinAndTranscribe": "Partecipa, registra e trascrivi",
     "takeNotes": "Prendi note",
     "noEventsToday": "Oggi niente più riunioni",
     "emptyDayDescription": "È ora di toccare un po' d'erba",
@@ -6879,8 +6879,8 @@
       "starting": "La tua riunione sta per iniziare. Vuoi prendere appunti?",
       "underway": "Sembra che la tua riunione sia già in corso. Vuoi prendere appunti?"
     },
-    "start": "Prendi appunti",
-    "join": "Partecipa e trascrivi",
+    "start": "Registra e trascrivi",
+    "join": "Partecipa, registra e trascrivi",
     "joinOnly": "Partecipa alla riunione",
     "folders": {
       "choose": "Scegli cartella della riunione",

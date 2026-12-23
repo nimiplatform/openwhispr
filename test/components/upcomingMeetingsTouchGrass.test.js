@@ -120,9 +120,9 @@ test("a calendar join the org refuses to record explains why in the panel", asyn
   // The button's icon leaves whitespace around its label.
   const takeNotes = findElement(
     container,
-    (element) => element.tagName === "BUTTON" && element.textContent.trim() === "upcoming.takeNotes"
+    (element) => element.tagName === "BUTTON" && element.textContent.trim() === "meetingNotification.start"
   );
-  assert.ok(takeNotes, "the event offers to take notes");
+  assert.ok(takeNotes, "the event explicitly offers recording and transcription");
   await React.act(async () =>
     takeNotes.dispatchEvent({ type: "click", bubbles: true, button: 0, preventDefault() {} })
   );

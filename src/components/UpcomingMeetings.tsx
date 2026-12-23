@@ -224,7 +224,7 @@ function EventRow({ event, isNow }: { event: CalendarEvent; isNow: boolean }) {
       className={cn("pointer-events-auto", DAY_CARD_BUTTON_CLASS)}
     >
       {joinUrl ? <Video size={12} /> : <Mic size={12} />}
-      {joinUrl ? joinLabel : t("upcoming.takeNotes")}
+      {joinUrl ? joinLabel : t(canTranscribe ? "meetingNotification.start" : "upcoming.takeNotes")}
     </Button>
   );
   const joinButton = reason ? (

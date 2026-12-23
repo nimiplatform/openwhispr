@@ -2024,7 +2024,7 @@
       },
       "meetingHotkey": {
         "title": "會議模式快捷鍵",
-        "description": "啟動會議模式並將面板固定到螢幕側邊",
+        "description": "按此快速鍵開始錄製並轉錄會議，面板會以選定的版面開啟。",
         "layoutLabel": "透過快捷鍵觸發時,開啟方式:",
         "layoutFullWidth": "全寬",
         "layoutSidePanel": "側邊欄"
@@ -2269,7 +2269,7 @@
       "lastSynced": "上次同步 {{time}}",
       "minutesAgo": "{{count}}分鐘前",
       "audioRetention": "音訊保留",
-      "audioRetentionDescription": "將語音輸入音訊儲存在本機以便重新轉錄和下載。此裝置上的音訊檔案會在保留期限過後自動刪除，無論由哪個帳戶錄製。會議音訊絕不會被儲存。",
+      "audioRetentionDescription": "在本機保留聽寫音訊，供下載或重新轉錄。此裝置上所有帳號的聽寫音訊到期後都會自動刪除。會議錄音會隨筆記另存於本機，轉錄失敗時也可能保留，不受此設定影響。",
       "audioRetentionDisabled": "已停用",
       "retentionDays_one": "{{count}} 天",
       "retentionDays_other": "{{count}} 天",
@@ -4211,7 +4211,7 @@
       "restrictedByOrg": "會議轉錄已被您的組織限制。",
       "unsupportedSelfHosted": "筆記錄音尚不支援自架端點。請開啟設定，選擇本機或支援串流的服務商。",
       "unsupportedProvider": "筆記錄音無法使用 {{provider}} 進行即時轉錄。請開啟設定，選擇本機或支援串流的服務商。",
-      "noProviderSelected": "尚未為筆記錄音選擇服務商。請開啟設定，選擇本機或支援串流的服務商。",
+      "noProviderSelected": "請檢查 Nimi 連線，點選視窗邊緣的 Nimi 按鈕，選擇可用的轉錄模型後再試一次。",
       "signInRequired": "筆記錄音需要登入，請先登入。",
       "signInExpired": "登入已過期，筆記錄音無法更新連線，可能會中斷。請在本次錄音結束後重新登入。",
       "systemAudioSilent": {
@@ -6353,7 +6353,7 @@
   "upcoming": {
     "now": "進行中",
     "untitledEvent": "無標題事件",
-    "joinAndTranscribe": "加入並轉錄",
+    "joinAndTranscribe": "加入、錄音並轉錄",
     "takeNotes": "記筆記",
     "noEventsToday": "今天沒有會議了",
     "emptyDayDescription": "是時候去摸摸草地了",
@@ -6857,8 +6857,8 @@
       "starting": "你的會議即將開始。要開始記錄嗎？",
       "underway": "你的會議似乎已在進行中。要開始記錄嗎？"
     },
-    "start": "開始記錄",
-    "join": "加入並轉錄",
+    "start": "錄音並轉錄",
+    "join": "加入、錄音並轉錄",
     "joinOnly": "加入會議",
     "folders": {
       "choose": "選擇會議資料夾",

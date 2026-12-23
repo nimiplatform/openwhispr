@@ -961,8 +961,8 @@ export type StartRecordingResult = boolean | "cancelled";
 // start loses its consent. An automatic start cancelled before main setup, or an
 // explicit one cancelled before meeting admission while main's admission check is
 // available, reports "cancelled" so its note session can be released without
-// restoring the layout. Setup failures remain accepted and are reported through
-// the store.
+// restoring the layout. Failed readiness checks also release that session.
+// Setup errors after capture begins remain accepted and are reported through the store.
 export async function startRecording(args: StartRecordingArgs): Promise<StartRecordingResult> {
   if (isRecordingFlag && !isStartingFlag) return true;
   // An automatic request must observe a pending start's outcome before its own
@@ -975,7 +975,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
   }
   const sessionId = createMeetingRecordingSessionId();
   let automaticStartSuppressed = false;
-  let automaticStartCancelled = false;
+  let startCancelled = false;
   let recordingDisabled = false;
   const setup = meetingRecordingStartCoordinator.runStart(sessionId, async (startOperation) => {
     if (isRecordingFlag || isStartingFlag) return;
@@ -983,7 +983,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
     if (refresh) {
       await refresh;
       if (!startOperation.isCurrent()) {
-        automaticStartCancelled = Boolean(
+        startCancelled = Boolean(
           args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
         );
         return;
@@ -1018,7 +1018,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
 
     await meetingRecordingStopBarrier.waitForPendingStop();
     if (!startOperation.isCurrent()) {
-      automaticStartCancelled = Boolean(
+      startCancelled = Boolean(
         args.canAutoStart || window.electronAPI?.checkMeetingRecordingStart
       );
       return;
@@ -1064,7 +1064,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
         !startOperation.isCurrent() ||
         (admission.success === false && admission.code === "AUDIO_OPERATION_CANCELLED")
       ) {
-        automaticStartCancelled = true;
+        startCancelled = true;
       } else if (admission.success === false) {
         recordingDisabled = true;
         reportMeetingError(admission.code);
@@ -1140,36 +1140,6 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
     recordingOwnerAccountId = undefined;
     recordingNoteSpaceId = null;
 
-    useMeetingRecordingStore.setState({
-      isRecording: true,
-      isTranscribing: true,
-      finalizationOutcome: null,
-      recordingNoteId: args.noteId,
-      recordingNoteTitle: args.noteTitle,
-      recordingFolderId: args.folderId,
-      recordingStartedAt: Date.now(),
-      sessionDiarizationEnabled: initialEnabled,
-      sessionExpectedCount: initialCount,
-      userTouchedStepper: resolveInitialSpeakerCountOverride(
-        args.expectedCount,
-        args.expectedCountIsExplicit
-      ),
-      segments: seed,
-      transcript: buildTranscriptText(seed),
-      micPartial: "",
-      systemPartial: "",
-      systemPartialSpeakerId: null,
-      systemPartialSpeakerName: null,
-      diarizationSessionId: null,
-      error: null,
-      systemAudioSilentWarning: false,
-      systemAudioInterrupted: null,
-      micCaptureStatus: "inactive",
-      micMuted: false,
-    });
-    void captureRecordingOwner(args.noteId);
-
-    isRecordingFlag = true;
     let systemAudioAvailabilityResolved = false;
     let pendingSystemAudioInterruption: MeetingSystemAudioInterruption | null = null;
     const publishSystemAudioInterruption = (data: MeetingSystemAudioInterruption): void => {
@@ -1200,8 +1170,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
           .catch(() => undefined);
       });
     const teardownStart = async () => {
-      if (args.canAutoStart && !captureStarted && !startOperation.isCurrent())
-        automaticStartCancelled = true;
+      if (!captureStarted && !startOperation.isCurrent()) startCancelled = true;
       stopMediaStream(setupSystemCaptureResult.stream);
       setupSystemCaptureResult = { stream: null, error: null };
       isRecordingFlag = false;
@@ -1232,11 +1201,42 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
     };
 
     try {
-      await prepareNimiAIWork(startOperation.signal);
+      await prepareNimiAIWork(startOperation.signal, { requireTranscription: true });
       if (!isCurrentStart()) {
         await teardownStart();
         return;
       }
+      useMeetingRecordingStore.setState({
+        isRecording: true,
+        isTranscribing: true,
+        finalizationOutcome: null,
+        recordingNoteId: args.noteId,
+        recordingNoteTitle: args.noteTitle,
+        recordingFolderId: args.folderId,
+        recordingStartedAt: Date.now(),
+        sessionDiarizationEnabled: initialEnabled,
+        sessionExpectedCount: initialCount,
+        userTouchedStepper: resolveInitialSpeakerCountOverride(
+          args.expectedCount,
+          args.expectedCountIsExplicit
+        ),
+        segments: seed,
+        transcript: buildTranscriptText(seed),
+        micPartial: "",
+        systemPartial: "",
+        systemPartialSpeakerId: null,
+        systemPartialSpeakerName: null,
+        diarizationSessionId: null,
+        error: null,
+        systemAudioSilentWarning: false,
+        systemAudioInterrupted: null,
+        micCaptureStatus: "inactive",
+        micMuted: false,
+      });
+      void captureRecordingOwner(args.noteId);
+
+      isRecordingFlag = true;
+
       // Main capture can fail while microphone permission is still pending.
       // Keep its latest report until setup establishes whether this session
       // actually has system audio, including a possible mic-only fallback.
@@ -1407,7 +1407,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
           await preparePromise;
         }
         if (!beginCapture()) {
-          if (args.canAutoStart && !startOperation.isCurrent()) automaticStartCancelled = true;
+          if (args.canAutoStart && !startOperation.isCurrent()) startCancelled = true;
           return;
         }
         // A provider can fail after connecting while a device permission prompt is still open.
@@ -1932,6 +1932,9 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
         "meeting"
       );
     } catch (err) {
+      // A failed preflight never reaches main capture. Release the navigation
+      // session so an open note does not silence later meeting reminders.
+      if (!isRecordingFlag && !captureStarted) startCancelled = true;
       if (!isCurrentStart()) {
         await teardownStart();
         return;
@@ -1956,7 +1959,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
   const result = setup
     .then((): StartRecordingResult => {
       if (recordingDisabled) return false;
-      return automaticStartCancelled ? "cancelled" : !automaticStartSuppressed;
+      return startCancelled ? "cancelled" : !automaticStartSuppressed;
     })
     .finally(() => {
       if (awaitingMeetingAdmission?.sessionId === sessionId) awaitingMeetingAdmission = null;

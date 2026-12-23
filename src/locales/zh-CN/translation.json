@@ -2024,7 +2024,7 @@
       },
       "meetingHotkey": {
         "title": "会议模式快捷键",
-        "description": "启动会议模式并将面板固定到屏幕侧边",
+        "description": "按此快捷键开始录制并转写会议，面板将按所选布局打开。",
         "layoutLabel": "通过快捷键触发时,打开方式:",
         "layoutFullWidth": "全宽",
         "layoutSidePanel": "侧边栏"
@@ -2269,7 +2269,7 @@
       "lastSynced": "上次同步 {{time}}",
       "minutesAgo": "{{count}}分钟前",
       "audioRetention": "音频保留",
-      "audioRetentionDescription": "在本地存储听写音频以便重新转录和下载。此设备上的音频文件会在保留期过后自动删除，无论由哪个账户录制。会议音频绝不会被存储。",
+      "audioRetentionDescription": "在本机保留听写音频，便于下载或重新转写。到期后会自动删除此设备上所有账号的过期听写音频。会议录音随笔记单独保存在本机，转写失败时也可能保留，不受此设置影响。",
       "audioRetentionDisabled": "已禁用",
       "retentionDays_one": "{{count}} 天",
       "retentionDays_other": "{{count}} 天",
@@ -4211,7 +4211,7 @@
       "restrictedByOrg": "会议转录已被您的组织限制。",
       "unsupportedSelfHosted": "笔记录音暂不支持自托管端点。请打开设置，选择本地或支持流式传输的服务商。",
       "unsupportedProvider": "笔记录音无法使用 {{provider}} 进行实时转录。请打开设置，选择本地或支持流式传输的服务商。",
-      "noProviderSelected": "尚未为笔记录音选择服务商。请打开设置，选择本地或支持流式传输的服务商。",
+      "noProviderSelected": "请检查 Nimi 连接，点击窗口边缘的 Nimi 按钮，选择可用的转写模型后重试。",
       "signInRequired": "笔记录音需要登录，请先登录。",
       "signInExpired": "登录已过期，笔记录音无法更新连接，可能会中断。请在本次录音结束后重新登录。",
       "systemAudioSilent": {
@@ -6353,7 +6353,7 @@
   "upcoming": {
     "now": "进行中",
     "untitledEvent": "无标题事件",
-    "joinAndTranscribe": "加入并转录",
+    "joinAndTranscribe": "加入、录音并转写",
     "takeNotes": "记笔记",
     "noEventsToday": "今天没有会议了",
     "emptyDayDescription": "是时候去摸摸草地了",
@@ -6857,8 +6857,8 @@
       "starting": "你的会议即将开始。要开始记录吗？",
       "underway": "你的会议似乎已在进行中。要开始记录吗？"
     },
-    "start": "开始记录",
-    "join": "加入并转录",
+    "start": "录音并转写",
+    "join": "加入、录音并转写",
     "joinOnly": "加入会议",
     "folders": {
       "choose": "选择会议文件夹",

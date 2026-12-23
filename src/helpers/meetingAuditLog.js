@@ -5,9 +5,9 @@ const { AUDIO_POLICY_REFUSAL_CODES } = require("./audioPolicyRefusals");
 const { LOCAL_POLICY_CODES } = require("./localModelPolicyGate");
 
 // A local, append-only record of meeting recordings for an IT log collector
-// (#3029). Meeting audio never reaches the server, and a managed device may run
-// signed out, so the record lives on the device. It holds no titles, names or
-// content: only when a recording started, stopped or was refused, and how.
+// (#3029). A managed device may run signed out, so the record lives on the
+// device. It records when and how a recording started, stopped or was
+// refused, without titles, names or content.
 
 const DAILY_FILE = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 // O_NOFOLLOW doesn't exist on Windows, so there the folder's ACLs must keep other
@@ -28,7 +28,6 @@ const START_SOURCES = new Set([
   "prompt",
   "calendar-join",
   "record-button",
-  "new-note",
 ]);
 const STOP_REASONS = new Set([
   "user",

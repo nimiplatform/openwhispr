@@ -1350,7 +1350,7 @@
   "upcoming": {
     "now": "Jetzt",
     "untitledEvent": "Unbenanntes Ereignis",
-    "joinAndTranscribe": "Beitreten & transkribieren",
+    "joinAndTranscribe": "Beitreten, aufnehmen und transkribieren",
     "takeNotes": "Notizen machen",
     "noEventsToday": "Heute keine Meetings mehr",
     "emptyDayDescription": "Zeit, ein bisschen Gras anzufassen",
@@ -2783,7 +2783,7 @@
       },
       "meetingHotkey": {
         "title": "Meeting-Modus-Hotkey",
-        "description": "Meeting-Modus starten und das Panel an den Bildschirmrand verschieben",
+        "description": "Die Besprechung aufnehmen und transkribieren und das Panel im gewählten Layout öffnen.",
         "layoutLabel": "Beim Auslösen per Hotkey öffnen in:",
         "layoutFullWidth": "Volle Breite",
         "layoutSidePanel": "Seitenleiste"
@@ -3019,7 +3019,7 @@
       "modelListUpdates": "Aktualisierungen der Modellliste",
       "modelListUpdatesDescription": "Prüft alle 15 Minuten die öffentliche Modellliste von OpenWhispr auf GitHub auf neue und eingestellte Modelle. Änderungen werden nach einem Neustart vollständig wirksam.",
       "audioRetention": "Audio-Aufbewahrung",
-      "audioRetentionDescription": "Diktat-Audio lokal für erneute Transkription und Download speichern. Audiodateien auf diesem Gerät werden nach Ablauf der Aufbewahrungsfrist automatisch gelöscht, unabhängig davon, welches Konto sie aufgenommen hat. Meeting-Audio wird niemals gespeichert.",
+      "audioRetentionDescription": "Diktate zum Herunterladen oder erneuten Transkribieren lokal speichern. Abgelaufene Diktate aller Konten werden automatisch gelöscht. Meeting-Aufnahmen werden separat mit der Notiz auf diesem Gerät gespeichert und können bei fehlgeschlagener Transkription erhalten bleiben. Diese Einstellung löscht sie nicht.",
       "audioRetentionDisabled": "Deaktiviert",
       "retentionDays_one": "{{count}} Tag",
       "retentionDays_other": "{{count}} Tage",
@@ -4770,7 +4770,7 @@
       "restrictedByOrg": "Die Transkription von Besprechungen ist durch Ihre Organisation eingeschränkt.",
       "unsupportedSelfHosted": "Die Notizaufnahme kann noch keinen selbst gehosteten Endpunkt verwenden. Öffne die Einstellungen und wähle Lokal oder einen Streaming-Anbieter.",
       "unsupportedProvider": "Die Notizaufnahme kann {{provider}} nicht für die Live-Transkription verwenden. Öffne die Einstellungen und wähle Lokal oder einen Streaming-Anbieter.",
-      "noProviderSelected": "Für die Notizaufnahme ist kein Anbieter ausgewählt. Öffne die Einstellungen und wähle Lokal oder einen Streaming-Anbieter.",
+      "noProviderSelected": "Prüfe die Nimi-Verbindung und wähle über die Nimi-Schaltfläche am Fensterrand ein Transkriptionsmodell aus. Versuche es dann erneut.",
       "signInRequired": "Für die Notizaufnahme musst du angemeldet sein. Bitte melde dich an.",
       "signInExpired": "Deine Anmeldung ist abgelaufen, daher kann die Notizaufnahme ihre Verbindung nicht erneuern und stoppt möglicherweise. Melde dich nach dem Ende dieser Aufnahme erneut an.",
       "systemAudioSilent": {
@@ -6857,8 +6857,8 @@
       "starting": "Dein Meeting beginnt gleich. Notizen aufnehmen?",
       "underway": "Es klingt, als wäre dein Meeting schon im Gange. Notizen aufnehmen?"
     },
-    "start": "Notizen aufnehmen",
-    "join": "Beitreten & transkribieren",
+    "start": "Aufnehmen und transkribieren",
+    "join": "Beitreten, aufnehmen und transkribieren",
     "joinOnly": "Besprechung beitreten",
     "folders": {
       "choose": "Besprechungsordner auswählen",

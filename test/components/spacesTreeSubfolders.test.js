@@ -74,7 +74,7 @@ const NOTE_STORE = `
   export const useSpaceRootCounts = () => ({ 1: 1, 2: 1 });
   export const useNotesByContainer = () => notesByContainer;
   export const useExpandedContainers = () => new Set(Object.keys(notesByContainer));
-  export const useActiveContext = () => null;
+  export const useActiveContext = () => globalThis.__tree.activeContext ?? null;
   export const useActiveNoteId = () => null;
   export const useActiveNote = () => null;
   export const useIsTreeLoading = () => false;
@@ -264,7 +264,7 @@ async function mountTree(t, tree) {
           onDeleteNote: () => {},
           onMoveNote: async () => {},
           onCreateFolderAndMove: () => {},
-          onNewNote: () => {},
+          onNewNote: (space, folder) => globalThis.__calls.push(["new", space, folder]),
         })
       )
     );
@@ -297,6 +297,22 @@ const rowSummary = (rows) =>
     row.getAttribute("aria-level"),
     row.className.split(" ").find((name) => name.startsWith("ps-")) ?? null,
   ]);
+
+test("Ctrl+N and Command+N use the active folder’s ordinary New note action", async (t) => {
+  const rows = await mountTree(t, {
+    ...WITH_SUBFOLDERS,
+    activeContext: { spaceId: 1, folderId: 12 },
+  });
+  await focus(rowTitled(rows, "Q1 note"));
+  for (const modifier of ["ctrlKey", "metaKey"]) {
+    await React.act(async () => {
+      globalThis.document.activeElement.dispatchEvent(
+        new globalThis.KeyboardEvent("keydown", { key: "n", [modifier]: true, bubbles: true })
+      );
+    });
+  }
+  assert.deepEqual(globalThis.__calls, [["new", 1, 12], ["new", 1, 12]]);
+});
 
 test("rows without subfolders keep the indents they had before subfolders", async (t) => {
   const rows = await mountTree(t, WITHOUT_SUBFOLDERS);

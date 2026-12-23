@@ -41,8 +41,10 @@ const NOTES = {
 };
 
 const MOCKS = {
-  "/services/nimiClient":
-    "export const prepareNimiAIWork = async (signal) => { signal?.throwIfAborted(); };",
+  "@nimiplatform/app-shell/runtime":
+    "export const createNimiLocalAppStandardShellSurface=()=>({}); export const invokeShell=async()=>({allowed:true});",
+  "@nimiplatform/sdk":
+    "export const createNimiClient=()=>({auth:{status:async()=>({sessionBound:true})},aiConfig:{get:({slotId})=>globalThis.__meetingConfig(slotId)}});",
   "/ui/useToast": `
     const toast = () => "1";
     export const useToast = () => ({ toast, dismiss() {} });
@@ -120,6 +122,7 @@ async function setup(t) {
     if (store) await React.act(async () => store.stopRecording());
     if (root) await React.act(async () => root.unmount());
     for (const key of [
+      "__meetingConfig",
       "__editorLog",
       "__editorProps",
       "__notes",
@@ -133,6 +136,9 @@ async function setup(t) {
   globalThis.__notes = structuredClone(NOTES);
 
   const calls = {
+    mic: 0,
+    system: 0,
+    config: [],
     start: 0,
     startSources: [],
     stop: 0,
@@ -140,6 +146,10 @@ async function setup(t) {
     updateNote: [],
     trackStops: 0,
     noteOnly: [],
+  };
+  globalThis.__meetingConfig = async (slotId) => {
+    calls.config.push(slotId);
+    return { effectiveSelections: [{ capabilityContract: "audio.transcribe", state: "ready" }] };
   };
   const listeners = {};
   let activeSessionId;
@@ -150,12 +160,10 @@ async function setup(t) {
     };
   };
   const api = {
-    checkSystemAudioAccess: async () => ({
-      granted: true,
-      status: "granted",
-      mode: "native",
-      strategy: "native",
-    }),
+    checkSystemAudioAccess: async () => {
+      calls.system++;
+      return { granted: true, status: "granted", mode: "native", strategy: "native" };
+    },
     meetingTranscriptionStart: async (options) => {
       activeSessionId = options.sessionId;
       calls.start += 1;
@@ -203,7 +211,10 @@ async function setup(t) {
     getAudioTracks: () => [track],
     getVideoTracks: () => [],
   };
-  globalThis.navigator.mediaDevices.getUserMedia = async () => stream;
+  globalThis.navigator.mediaDevices.getUserMedia = async () => {
+    calls.mic++;
+    return stream;
+  };
   const worklets = [];
   const BaseWorklet = globalThis.AudioWorkletNode;
   globalThis.AudioWorkletNode = class extends BaseWorklet {
@@ -218,6 +229,7 @@ async function setup(t) {
 
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-meeting-view-switch-test-",
+    noExternal: ["@nimiplatform/app-shell", "@nimiplatform/sdk"],
     mockModules: MOCKS,
   });
   const { default: Mount } = await vite.ssrLoadModule("/components/MeetingRecordingMount.tsx");
@@ -283,7 +295,19 @@ async function setup(t) {
     React.act(async () =>
       usePolicyStore.setState({ status: "unmanaged", policy: null, appVersion: "1.11.1" })
     );
-  return { store, show, openNote, say, micChunk, isRecording, calls, setStartMode, setUnmanaged };
+  const lifecycle = await vite.ssrLoadModule("/services/nimiShellLifecycle.ts");
+  return {
+    store,
+    show,
+    openNote,
+    say,
+    micChunk,
+    isRecording,
+    calls,
+    setStartMode,
+    setUnmanaged,
+    lifecycle,
+  };
 }
 
 test("#1685: switching views and notes mid-recording never stops the recording", async (t) => {
@@ -502,16 +526,114 @@ test("Record starts from a note opened without recording once policy allows Nimi
   assert.equal(isRecording(), true);
 });
 
-test("New note in the notes view records when unmanaged but not under manual managed policy", async (t) => {
-  const { show, calls, setStartMode, setUnmanaged, store } = await setup(t);
+test("new and selected notes never capture or submit audio with mic permission", async (t) => {
+  const { show, calls, setStartMode, setUnmanaged, openNote } = await setup(t);
   globalThis.localStorage.setItem("micPermissionGranted", "true");
   await setStartMode("manual");
   await show("personal-notes");
   await React.act(async () => globalThis.__spacesTreeProps.onNewNote(1, null));
-  assert.equal(calls.start, 0);
-
   await setUnmanaged();
+  await openNote(11);
   await React.act(async () => globalThis.__spacesTreeProps.onNewNote(1, null));
-  assert.equal(calls.start, 1);
-  await React.act(async () => store.stopRecording());
+  assert.equal(globalThis.__editorProps.note.id, 12);
+  await openNote(11);
+  await openNote(12);
+  assert.deepEqual(calls.config, []);
+  assert.equal(calls.mic, 0);
+  assert.equal(calls.system, 0);
+  assert.equal(calls.start, 0);
+  assert.deepEqual(calls.send, []);
+});
+
+test("Record checks the effective transcription model before mic, system audio and main", async (t) => {
+  const { show, calls, setUnmanaged, openNote, store } = await setup(t);
+  await setUnmanaged();
+  await show("personal-notes");
+  await openNote(12);
+  const record = () => React.act(async () => globalThis.__editorProps.onStartRecording());
+  const ready = globalThis.__meetingConfig;
+  const states = [];
+  t.after(store.useMeetingRecordingStore.subscribe((state) => states.push(state.isRecording)));
+  for (const selections of [
+    [],
+    [{ capabilityContract: "text.generate", state: "ready" }],
+    [{ capabilityContract: "audio.transcribe", state: "unconfigured" }],
+    null,
+  ]) {
+    globalThis.__meetingConfig = async (slotId) => {
+      calls.config.push(slotId);
+      if (!selections) throw new Error("ai-config-not-found");
+      return { effectiveSelections: selections };
+    };
+    await record();
+    const error = store.useMeetingRecordingStore.getState().error;
+    assert.equal(error, "managedConfig:notes.meeting.noProviderSelected");
+  }
+  assert.deepEqual(calls.config, Array(4).fill("transcribe"));
+  assert.equal(states.includes(true), false);
+  assert.equal(calls.mic, 0);
+  assert.equal(calls.system, 0);
+  assert.equal(calls.start, 0);
+  assert.deepEqual(calls.send, []);
+  globalThis.__meetingConfig = ready;
+  await record();
+  assert.deepEqual(calls.startSources, ["record-button"]);
+  assert.equal(calls.mic, 1);
+  assert.equal(store.useMeetingRecordingStore.getState().recordingNoteId, 12);
+});
+
+test("revoking access during the model lookup prevents late capture", async (t) => {
+  const { show, calls, lifecycle, setUnmanaged, isRecording } = await setup(t);
+  await setUnmanaged();
+  await show("personal-notes");
+  const lookup = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  globalThis.__meetingConfig = () => {
+    entered.resolve();
+    return lookup.promise;
+  };
+  await React.act(async () => {
+    const pending = globalThis.__editorProps.onStartRecording();
+    await entered.promise;
+    lifecycle.publishNimiShellLifecycle({
+      status: "revoked",
+      clearPrivateState: true,
+      stopActiveCapture: true,
+    });
+    lookup.resolve({
+      effectiveSelections: [{ capabilityContract: "audio.transcribe", state: "ready" }],
+    });
+    await pending;
+  });
+  assert.equal(isRecording(), false);
+  assert.equal(calls.start, 0);
+  assert.equal(calls.mic, 0);
+  assert.equal(calls.system, 0);
+  assert.deepEqual(calls.send, []);
+});
+
+test("failed model checks release meeting navigation without capturing or replaying", async (t) => {
+  const { show, calls, setUnmanaged, openNote } = await setup(t);
+  await setUnmanaged();
+  const ready = globalThis.__meetingConfig;
+  globalThis.__meetingConfig = async () => ({ effectiveSelections: [] });
+  for (const trigger of ["calendar-join", "hotkey"]) {
+    await show("personal-notes", {
+      meetingRecordingRequest: {
+        noteId: 11,
+        folderId: null,
+        trigger,
+        startSource: trigger,
+        noteSessionId: trigger,
+      },
+      onMeetingRecordingRequestHandled() {},
+    });
+  }
+  assert.deepEqual(calls.noteOnly, ["calendar-join", "hotkey"]);
+  globalThis.__meetingConfig = ready;
+  await openNote(12);
+  await openNote(11);
+  assert.equal(calls.start, 0);
+  assert.equal(calls.mic, 0);
+  assert.equal(calls.system, 0);
 });

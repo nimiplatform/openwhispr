@@ -2024,7 +2024,7 @@
       },
       "meetingHotkey": {
         "title": "ミーティングモードホットキー",
-        "description": "ミーティングモードを開始し、パネルを画面の横に配置する",
+        "description": "会議の録音と文字起こしを開始し、選択したレイアウトでパネルを開きます。",
         "layoutLabel": "ホットキーで起動したときに開く:",
         "layoutFullWidth": "全幅",
         "layoutSidePanel": "サイドパネル"
@@ -2269,7 +2269,7 @@
       "lastSynced": "最終同期 {{time}}",
       "minutesAgo": "{{count}}分前",
       "audioRetention": "音声の保持",
-      "audioRetentionDescription": "再文字起こしやダウンロードのために、ディクテーションの音声をローカルに保存します。このデバイス上の音声ファイルは、どのアカウントで録音されたかにかかわらず、保持期間が過ぎると自動的に削除されます。会議の音声は保存されません。",
+      "audioRetentionDescription": "再文字起こしやダウンロード用に音声入力の音声を端末に保存します。保存期間を過ぎた音声入力データは全アカウントで自動削除されます。会議の録音はノートとともに端末に別途保存され、文字起こしに失敗しても残る場合があります。この設定では削除されません。",
       "audioRetentionDisabled": "無効",
       "retentionDays_one": "{{count}}日",
       "retentionDays_other": "{{count}}日",
@@ -4295,7 +4295,7 @@
       "restrictedByOrg": "会議の文字起こしは組織によって制限されています。",
       "unsupportedSelfHosted": "ノート録音はまだセルフホストのエンドポイントを利用できません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "unsupportedProvider": "ノート録音ではライブ文字起こしに {{provider}} を利用できません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
-      "noProviderSelected": "ノート録音のプロバイダーが選択されていません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
+      "noProviderSelected": "Nimi の接続を確認し、ウィンドウの端にある Nimi ボタンから文字起こしモデルを選択して再試行してください。",
       "signInRequired": "ノート録音にはサインインが必要です。サインインしてください。",
       "signInExpired": "サインインの有効期限が切れたため、ノート録音の接続を更新できず、録音が停止する可能性があります。この録音が終わったら、もう一度サインインしてください。",
       "systemAudioSilent": {
@@ -6353,7 +6353,7 @@
   "upcoming": {
     "now": "進行中",
     "untitledEvent": "無題のイベント",
-    "joinAndTranscribe": "参加して文字起こし",
+    "joinAndTranscribe": "参加して録音・文字起こし",
     "takeNotes": "メモを取る",
     "noEventsToday": "今日の会議はもうありません",
     "emptyDayDescription": "そろそろ芝生に触れる時間です",
@@ -6857,8 +6857,8 @@
       "starting": "まもなく会議が始まります。メモを取りますか？",
       "underway": "会議はすでに進行中のようです。メモを取りますか？"
     },
-    "start": "メモを取る",
-    "join": "参加して文字起こし",
+    "start": "録音して文字起こし",
+    "join": "参加して録音・文字起こし",
     "joinOnly": "会議に参加",
     "folders": {
       "choose": "会議フォルダーを選択",

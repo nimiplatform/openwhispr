@@ -669,7 +669,6 @@ test("every meeting start source waits for admission before requesting microphon
     "hotkey",
     "tray",
     "pill",
-    "new-note",
   ];
   let decision;
   let requested;

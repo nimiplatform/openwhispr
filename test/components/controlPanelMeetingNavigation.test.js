@@ -18,10 +18,7 @@ const MOCKS = {
       return null;
     }`,
   "/hooks/useCreateNote": `
-    export const useCreateNote = (canAutoStart) => {
-      globalThis.__createNoteCheck = canAutoStart;
-      return { createNote() {}, createNoteIn() {} };
-    };
+    export const useCreateNote = () => ({ createNote() {}, createNoteIn() {} });
     export const startRecordingForNote = async (note, _recorderName, startSource, canAutoStart) => {
       if (canAutoStart && !canAutoStart()) return false;
       globalThis.__starts.push([note.id, startSource]);
@@ -97,6 +94,7 @@ function electronApi(navigation, calls) {
     getContainerNotes: async () => [],
     getNote: async () => NOTE,
     getTranscriptions: async () => [],
+    getDatabaseAccountScope: async () => ({ visibleAccountId: null }),
   };
   return new Proxy(known, {
     get: (target, name) =>
@@ -104,7 +102,14 @@ function electronApi(navigation, calls) {
   });
 }
 
-async function mount(t, navigation, transcriptionStart, features = {}, apiOverrides = {}) {
+async function mount(
+  t,
+  navigation,
+  transcriptionStart,
+  features = {},
+  apiOverrides = {},
+  onboarded = true
+) {
   let root;
   const unmount = async () => {
     const mounted = root;
@@ -115,7 +120,6 @@ async function mount(t, navigation, transcriptionStart, features = {}, apiOverri
     if (root) await unmount();
     delete globalThis.__notesProps;
     delete globalThis.__starts;
-    delete globalThis.__createNoteCheck;
     delete globalThis.__newNoteMenu;
   });
   const calls = { noteOnly: [], restore: [], closed: [], unmount, vite: null };
@@ -127,6 +131,8 @@ async function mount(t, navigation, transcriptionStart, features = {}, apiOverri
       clearTimeout: (id) => clearTimeout(id),
     },
   });
+  if (onboarded) globalThis.localStorage.setItem("notesOnboardingComplete", "true");
+  globalThis.localStorage.setItem("micPermissionGranted", "true");
   const container = installHostDom(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "control-panel-meeting-navigation-",
@@ -174,11 +180,26 @@ const NOTIFICATION = {
   folderId: null,
 };
 
+for (const navigation of [
+  NOTIFICATION,
+  { ...NOTIFICATION, navigationId: undefined, trigger: "hotkey", startSource: "hotkey" },
+]) {
+  test("first-use setup only opens the note for " + (navigation.trigger ?? "prompt"), async (t) => {
+    const calls = await mount(t, navigation, "automatic", {}, {}, false);
+    await until(() => calls.noteOnly.length && globalThis.__notesProps);
+    assert.deepEqual(calls.noteOnly, ["session"]);
+    assert.equal(globalThis.__notesProps.meetingRecordingRequest, null);
+    globalThis.localStorage.setItem("notesOnboardingComplete", "true");
+    await React.act(async () => globalThis.__newNoteMenu.onNewNote());
+    assert.deepEqual(globalThis.__starts, []);
+    assert.equal(globalThis.__notesProps.meetingRecordingRequest, null);
+  });
+}
+
 test("a meeting prompt records under automatic policy", async (t) => {
   const calls = await mount(t, NOTIFICATION, "automatic");
   await until(() => globalThis.__starts.length > 0);
   assert.deepEqual(globalThis.__starts, [[9, "prompt"]]);
-  assert.equal(globalThis.__createNoteCheck(), true, "New note follows the policy too");
   assert.deepEqual(calls.noteOnly, []);
 });
 
@@ -188,7 +209,6 @@ test("a meeting prompt only opens the note under manual policy", async (t) => {
   assert.deepEqual(globalThis.__starts, []);
   assert.deepEqual(calls.noteOnly, ["session"]);
   assert.deepEqual(calls.restore, [], "suppression leaves the layout alone");
-  assert.equal(globalThis.__createNoteCheck(), false, "New note follows the policy too");
 });
 
 test("a pending navigation hands its trigger, start source and session to the notes view", async (t) => {
@@ -209,7 +229,7 @@ test("a pending navigation hands its trigger, start source and session to the no
   assert.equal(request.trigger, "hotkey");
   assert.equal(request.startSource, "tray");
   assert.equal(request.noteSessionId, "session");
-  assert.equal(globalThis.__notesProps.canAutoStartMeeting, globalThis.__createNoteCheck);
+  assert.equal(globalThis.__notesProps.canAutoStartMeeting(), false);
 });
 
 test("a navigation the panel unmounted before reading closes its session", async (t) => {

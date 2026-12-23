@@ -8,7 +8,7 @@ const {
   installHookDom,
 } = require("../lib/rendererTestHarness");
 
-test("new notes stay open without recording when policy changes during save", async (t) => {
+test("new personal notes open silently with mic permission, including explicit folder creation", async (t) => {
   const saved = Promise.withResolvers();
   const starts = [];
   const opened = [];
@@ -19,15 +19,13 @@ test("new notes stay open without recording when policy changes during save", as
   installBrowserGlobals(t, { window: { electronAPI: { saveNote: () => saved.promise } } });
   globalThis.localStorage.setItem("micPermissionGranted", "true");
   const container = installHookDom(t);
-  globalThis.__notePolicyTest = { allowed: true, starts, opened };
+  globalThis.__notePolicyTest = { starts, opened };
   t.after(() => delete globalThis.__notePolicyTest);
   const vite = await createRendererServer(t, {
     cachePrefix: "new-note-policy-",
     mockModules: {
       "react-i18next": "export const useTranslation = () => ({ t: (key) => key });",
-      "./usePolicy": `export const useTranscriptionContextAllowed = () => true;`,
-      "/stores/meetingRecordingStore": `export const useMeetingRecordingStore = (select) => select({isRecording:false});
-      export const startRecording = async (args) => { globalThis.__notePolicyTest.starts.push(args); return true; };`,
+      "/stores/meetingRecordingStore": `export const startRecording = async (args) => { globalThis.__notePolicyTest.starts.push(args); return true; };`,
       "/stores/noteStore": `export const useActiveContext = () => null;
       export const revealContainer = () => {}; export const setActiveContext = () => {};
       export const setActiveNoteId = (id) => globalThis.__notePolicyTest.opened.push(id);`,
@@ -35,15 +33,14 @@ test("new notes stay open without recording when policy changes during save", as
   });
   const { useCreateNote, startRecordingForNote } =
     await vite.ssrLoadModule("/hooks/useCreateNote.ts");
-  let createNote;
+  let createNote, createNoteIn;
   function Harness() {
-    ({ createNote } = useCreateNote(() => globalThis.__notePolicyTest.allowed));
+    ({ createNote, createNoteIn } = useCreateNote());
     return null;
   }
   root = createRoot(container);
   await React.act(async () => root.render(React.createElement(Harness)));
   const pending = createNote();
-  globalThis.__notePolicyTest.allowed = false;
   const note = { id: 41, title: "Note", space_id: 1, folder_id: null };
   await React.act(async () => {
     saved.resolve({ success: true, note });
@@ -51,13 +48,12 @@ test("new notes stay open without recording when policy changes during save", as
   });
   assert.deepEqual(opened, [41]);
   assert.deepEqual(starts, []);
-  globalThis.__notePolicyTest.allowed = true;
-  await React.act(async () => {
-    await createNote();
-  });
+  await React.act(async () => createNoteIn(1, null));
+  assert.deepEqual(opened, [41, 41]);
+  assert.deepEqual(starts, []);
+  await startRecordingForNote(note, undefined, "record-button");
   assert.equal(starts.length, 1);
-  assert.equal(typeof starts[0].canAutoStart, "function");
-  // Explicit Record does not receive the automatic-only guard.
-  await startRecordingForNote(note);
-  assert.equal(starts[1].canAutoStart, undefined);
+  assert.equal(starts[0].startSource, "record-button");
+  assert.equal(starts[0].noteId, note.id);
+  assert.equal(starts[0].canAutoStart, undefined);
 });

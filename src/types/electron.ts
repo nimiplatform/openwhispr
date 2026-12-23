@@ -1366,7 +1366,7 @@ export type SystemAudioStrategy =
 
 // Where a meeting recording started from and why it stopped, for the local audit log.
 export type MeetingStartSource =
-  "hotkey" | "tray" | "pill" | "prompt" | "calendar-join" | "record-button" | "new-note";
+  "hotkey" | "tray" | "pill" | "prompt" | "calendar-join" | "record-button";
 export type MeetingStopReason = "user" | "auto-end" | "policy" | "account-change" | "error";
 
 export interface MeetingSystemAudioInterruption {

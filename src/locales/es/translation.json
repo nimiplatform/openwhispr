@@ -2076,7 +2076,7 @@
       },
       "meetingHotkey": {
         "title": "Atajo modo reunión",
-        "description": "Iniciar modo reunión y ajustar el panel al lado de la pantalla",
+        "description": "Iniciar la grabación y transcripción de la reunión y abrir el panel con el diseño elegido.",
         "layoutLabel": "Al activarse con el atajo, abrir en:",
         "layoutFullWidth": "Ancho completo",
         "layoutSidePanel": "Panel lateral"
@@ -2321,7 +2321,7 @@
       "lastSynced": "Última sincronización {{time}}",
       "minutesAgo": "hace {{count}}m",
       "audioRetention": "Retención de audio",
-      "audioRetentionDescription": "Almacena el audio de dictado localmente para volver a transcribir y descargar. Los archivos de audio de este dispositivo se eliminan automáticamente tras el periodo de retención, sea cual sea la cuenta que los grabó. El audio de las reuniones nunca se almacena.",
+      "audioRetentionDescription": "Guarda el audio de dictado localmente para descargarlo o volver a transcribirlo. El audio de dictado caducado de todas las cuentas se elimina automáticamente. Las grabaciones de reuniones se guardan aparte con la nota en este dispositivo, incluso si falla la transcripción. Este ajuste no las elimina.",
       "saveDiscarded": "Guardar dictados descartados",
       "saveDiscardedDescription": "Cuando cancelas un dictado con Escape, conserva su audio en el historial para poder recuperarlo. Requiere tener activadas la retención de datos y de audio.",
       "audioRetentionDisabled": "Desactivado",
@@ -4264,7 +4264,7 @@
       "restrictedByOrg": "La transcripción de reuniones está restringida por tu organización.",
       "unsupportedSelfHosted": "La grabación de notas aún no puede usar un servidor propio. Abre Ajustes y elige Local o un proveedor de streaming.",
       "unsupportedProvider": "La grabación de notas no puede usar {{provider}} para transcripción en vivo. Abre Ajustes y elige Local o un proveedor de streaming.",
-      "noProviderSelected": "No hay ningún proveedor seleccionado para la grabación de notas. Abre Ajustes y elige Local o un proveedor de streaming.",
+      "noProviderSelected": "Comprueba la conexión a Nimi y elige un modelo de transcripción con el botón Nimi en el borde de la ventana. Vuelve a intentarlo.",
       "signInRequired": "La grabación de notas requiere iniciar sesión. Por favor, inicia sesión.",
       "signInExpired": "Tu sesión ha caducado, así que la grabación de notas no puede renovar su conexión y podría detenerse. Vuelve a iniciar sesión cuando termine esta grabación.",
       "systemAudioSilent": {
@@ -6427,7 +6427,7 @@
   "upcoming": {
     "now": "Ahora",
     "untitledEvent": "Evento sin título",
-    "joinAndTranscribe": "Unirse y transcribir",
+    "joinAndTranscribe": "Unirse, grabar y transcribir",
     "takeNotes": "Tomar notas",
     "noEventsToday": "Hoy no hay más reuniones",
     "emptyDayDescription": "Es hora de tocar un poco de césped",
@@ -6879,8 +6879,8 @@
       "starting": "Tu reunión está por comenzar. ¿Quieres tomar notas?",
       "underway": "Parece que tu reunión ya está en curso. ¿Quieres tomar notas?"
     },
-    "start": "Tomar notas",
-    "join": "Unirse y transcribir",
+    "start": "Grabar y transcribir",
+    "join": "Unirse, grabar y transcribir",
     "joinOnly": "Unirse a la reunión",
     "folders": {
       "choose": "Elegir carpeta de la reunión",

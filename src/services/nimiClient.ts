@@ -11,6 +11,7 @@ import {
   bindNimiShellLifecycle,
   publishNimiShellLifecycle,
 } from "./nimiShellLifecycle";
+import { requireNimiTranscriptionModel } from "../helpers/nimiTranscriptionConfig";
 import { isControlPanelWindow } from "../utils/windowContext";
 import { usePolicyStore } from "../stores/policyStore";
 import NIMI_SLOTS from "../constants/nimiSlots.json";
@@ -129,7 +130,10 @@ export async function ensureNimiSessionReady(signal?: AbortSignal): Promise<void
   }
 }
 
-export async function prepareNimiAIWork(signal?: AbortSignal): Promise<void> {
+export async function prepareNimiAIWork(
+  signal?: AbortSignal,
+  options?: { requireTranscription: boolean }
+): Promise<void> {
   const initial = usePolicyStore.getState();
   const accountId = initial.accountId;
   const authGeneration = initial.authGeneration;
@@ -141,6 +145,9 @@ export async function prepareNimiAIWork(signal?: AbortSignal): Promise<void> {
     throw Object.assign(new Error(i18n.t("nimi.sessionScopeChanged")), {
       code: "NIMI_SESSION_CHANGED",
     });
+  }
+  if (options?.requireTranscription) {
+    await requireNimiTranscriptionModel(getNimiClient().aiConfig, signal);
   }
   await assertNimiBusinessAIAllowed(signal);
   signal?.throwIfAborted();

@@ -151,9 +151,9 @@ export default function NoteRecordControl({
               type="button"
               onClick={onStart}
               disabled={disabled || isProcessing}
-              aria-label={t("notes.editor.transcribe")}
+              aria-label={t("meetingNotification.start")}
               aria-describedby={reason ? reasonId : undefined}
-              title={reason}
+              title={reason ?? t("meetingNotification.start")}
               className={cn(
                 "flex h-[30px] w-[30px] items-center justify-center rounded-full",
                 GRADIENT_CIRCLE,
